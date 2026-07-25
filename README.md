@@ -10,13 +10,15 @@ complexity of a full design suite.
   grid-aligned blocks.
 - Create semantic block styles including containers, images, buttons, inputs,
   cards, navigation, video, and sliders.
-- Add anchored text, routed arrows, and closed pen shapes.
-- Shift-select connected blocks and union them into concave compound shapes.
+- Add anchored text, rounded routed arrows, and click-to-close pen shapes.
+- Shift-select connected blocks, union them into concave compound shapes, and
+  reshape each exposed union edge independently.
 - Manage multiple screens that share the current grid settings.
-- Adjust fidelity, cell gap, grid visibility, canvas size, and zoom.
+- Adjust fidelity, cell gap, grid visibility, canvas size, and focal zoom while
+  keeping every authored cell square.
 - Work with pointer, touch, or keyboard controls.
 - Autosave validated project data in the browser.
-- Export any screen as standalone, responsive HTML with embedded CSS and
+- Export any screen as standalone, exact-layout HTML with embedded CSS and
   machine-readable grid metadata.
 
 ## Run locally
@@ -49,6 +51,8 @@ model-operation suite.
 - `app/WireframeStudio.tsx` contains the shipped editor and standalone HTML
   exporter.
 - `app/lib/studio.ts` contains framework-independent model operations.
+- `app/lib/geometry.ts` contains the square-grid, union, connector, and polygon
+  geometry primitives.
 
 Gridcraft intentionally stores projects locally and exports static HTML. It
 does not require an account, database, or analytics service.

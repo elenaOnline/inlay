@@ -118,6 +118,39 @@ test("the live exporter preserves nested geometry, routed arrows, and escaped te
   assert.match(html, /Checkout &lt;flow&gt;/);
 });
 
+test("the live exporter uses square-cell pixel geometry with inset outlines", () => {
+  const screen = {
+    id: "screen",
+    name: "Square geometry",
+    grid,
+    blocks: [
+      {
+        id: "block",
+        x: 1,
+        y: 1,
+        w: 3,
+        h: 2,
+        tool: "block" as const,
+        kind: "plain" as const,
+        label: "Inset",
+        color: "#d9c6a5",
+        borderColor: "#20201d",
+        opacity: 28,
+        borderWidth: 1,
+        radius: 2,
+      },
+    ],
+  };
+
+  const html = buildScreenHtml(screen);
+  // 780 / 12 = 65px square cells, centered vertically in the 920px artboard.
+  assert.match(
+    html,
+    /left:66px;top:136px;width:193px;height:128px/,
+  );
+  assert.match(html, /width:780px;height:920px/);
+});
+
 test("fidelity normalization preserves visible specialized geometry", () => {
   const pen = normalizeSpecializedPoints(
     "pen",

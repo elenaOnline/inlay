@@ -59,6 +59,11 @@ test("ships finished product assets and rich export wiring", async () => {
   assert.match(component, /data-grid-cells/);
   assert.match(component, /unionCellsAreConnected/);
   assert.match(component, /isStoredProject/);
+  assert.match(component, /squareGridMetrics/);
+  assert.match(component, /event\.ctrlKey/);
+  assert.match(component, /wf-arrow-segment-handle/);
+  assert.match(component, /onUnionEdgePointerDown/);
+  assert.match(component, /click the first point to close/i);
   assert.doesNotMatch(packageJson, /react-loading-skeleton/);
 
   await assert.rejects(
