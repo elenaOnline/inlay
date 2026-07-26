@@ -10,12 +10,14 @@ complexity of a full design suite.
   grid-aligned blocks.
 - Create semantic block styles including containers, images, buttons, inputs,
   cards, navigation, video, and sliders.
-- Add anchored text, rounded routed arrows, and click-to-close pen shapes.
+- Add anchored text, Figma-style routed arrows, and click-to-close orthogonal
+  custom blocks.
 - Shift-select connected blocks, union them into concave compound shapes, and
   reshape each exposed union edge independently.
 - Manage multiple screens that share the current grid settings.
-- Adjust fidelity, cell gap, grid visibility, canvas size, and focal zoom while
-  keeping every authored cell square.
+- Adjust cell size, cell gap, grid visibility, canvas size, and focal zoom. The
+  maximum complete row/column count is generated automatically and every cell
+  stays square.
 - Work with pointer, touch, or keyboard controls.
 - Autosave validated project data in the browser.
 - Export any screen as standalone, exact-layout HTML with embedded CSS and

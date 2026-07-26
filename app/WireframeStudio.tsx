@@ -11,12 +11,15 @@ import {
   useState,
 } from "react";
 import {
-  cellAnchorToHalfGrid,
   deriveUnionBoundaryRuns,
+  extendOrthogonalPath,
+  gridCountsForCellSize,
   insetRectGeometry,
   insetRectStyle,
   moveArrowEndpoint,
-  moveArrowSegment,
+  moveArrowSegmentWithBend,
+  normalizeCells,
+  rasterizeOrthogonalPolygon,
   reframePath,
   resizeUnionBoundary,
   squareGridMetrics,
@@ -42,6 +45,7 @@ type Handle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
 type GridSettings = {
   columns: number;
   rows: number;
+  cellSize: number;
   gap: number;
   width: number;
   height: number;
@@ -149,23 +153,13 @@ type ArrowSegmentInteraction = {
   startNormal: number;
 };
 
-type ArrowSyntheticSegmentInteraction = {
-  mode: "arrow-synthetic-segment";
-  blockId: string;
-  endpoint: "start" | "end";
-  axis: "x" | "y";
-  originalPoints: GridCell[];
-  startNormal: number;
-};
-
 type Interaction =
   | DrawInteraction
   | MoveInteraction
   | ResizeInteraction
   | UnionEdgeInteraction
   | ArrowEndpointInteraction
-  | ArrowSegmentInteraction
-  | ArrowSyntheticSegmentInteraction;
+  | ArrowSegmentInteraction;
 
 type PenDraft = {
   vertices: GridCell[];
@@ -175,8 +169,9 @@ type PenDraft = {
 
 const STORAGE_KEY = "gridcraft-studio-project-v1";
 const DEFAULT_GRID: GridSettings = {
-  columns: 12,
-  rows: 16,
+  columns: 15,
+  rows: 17,
+  cellSize: 52,
   gap: 2,
   width: 780,
   height: 920,
@@ -332,10 +327,13 @@ export function isStoredProject(value: unknown): value is ProjectState {
         typeof screen.name !== "string" ||
         !Array.isArray(screen.blocks) ||
         !screen.grid ||
-        !isFiniteInteger(screen.grid.columns, 4) ||
-        screen.grid.columns > 48 ||
-        !isFiniteInteger(screen.grid.rows, 4) ||
-        screen.grid.rows > 48 ||
+        !isFiniteInteger(screen.grid.columns, 1) ||
+        screen.grid.columns > 96 ||
+        !isFiniteInteger(screen.grid.rows, 1) ||
+        screen.grid.rows > 96 ||
+        (screen.grid.cellSize !== undefined &&
+          (!isFiniteInteger(screen.grid.cellSize, 16) ||
+            screen.grid.cellSize > 128)) ||
         !isFiniteInteger(screen.grid.gap) ||
         screen.grid.gap > 16 ||
         !isFiniteInteger(screen.grid.width, 240) ||
@@ -424,10 +422,10 @@ export function isStoredProject(value: unknown): value is ProjectState {
             block.pointSpace === undefined ||
             block.pointSpace === "cells" ||
             (block.tool === "pen" && block.pointSpace === "vertices");
-          const validToolGeometry = specializedPointsAreValid(
-            block.tool,
-            block.points,
-          );
+          const validToolGeometry =
+            block.tool === "pen" && Boolean(block.unionCells?.length)
+              ? true
+              : specializedPointsAreValid(block.tool, block.points);
           return (
             validCells(block.points) &&
             validCells(block.unionCells) &&
@@ -454,6 +452,240 @@ export function isStoredProject(value: unknown): value is ProjectState {
       });
     })
   );
+}
+
+function remapBlocksToGrid(
+  blocks: StudioBlock[],
+  fromColumns: number,
+  fromRows: number,
+  toColumns: number,
+  toRows: number,
+): StudioBlock[] {
+  const scaleX = toColumns / fromColumns;
+  const scaleY = toRows / fromRows;
+  const remapped = blocks.map((block) => {
+    const minimumWidth = block.tool === "arrow" || block.tool === "pen" ? 2 : 1;
+    const minimumHeight = block.tool === "arrow" || block.tool === "pen" ? 2 : 1;
+    const x = clamp(
+      Math.round(block.x * scaleX),
+      0,
+      toColumns - minimumWidth,
+    );
+    const y = clamp(
+      Math.round(block.y * scaleY),
+      0,
+      toRows - minimumHeight,
+    );
+    const w = clamp(
+      Math.max(minimumWidth, Math.round(block.w * scaleX)),
+      minimumWidth,
+      toColumns - x,
+    );
+    const h = clamp(
+      Math.max(minimumHeight, Math.round(block.h * scaleY)),
+      minimumHeight,
+      toRows - y,
+    );
+    const pointScaleX = w / block.w;
+    const pointScaleY = h / block.h;
+    const unionCells = block.unionCells
+      ? [
+          ...new Map(
+            block.unionCells
+              .flatMap((cell) => {
+                const startX = clamp(
+                  Math.floor(cell.x * pointScaleX),
+                  0,
+                  w - 1,
+                );
+                const endX = clamp(
+                  Math.ceil((cell.x + 1) * pointScaleX) - 1,
+                  startX,
+                  w - 1,
+                );
+                const startY = clamp(
+                  Math.floor(cell.y * pointScaleY),
+                  0,
+                  h - 1,
+                );
+                const endY = clamp(
+                  Math.ceil((cell.y + 1) * pointScaleY) - 1,
+                  startY,
+                  h - 1,
+                );
+                const cells: GridCell[] = [];
+                for (let cellY = startY; cellY <= endY; cellY += 1) {
+                  for (let cellX = startX; cellX <= endX; cellX += 1) {
+                    cells.push({ x: cellX, y: cellY });
+                  }
+                }
+                return cells;
+              })
+              .map((cell) => [`${cell.x}:${cell.y}`, cell] as const),
+          ).values(),
+        ]
+      : undefined;
+    const points =
+      block.tool === "pen" && unionCells?.length
+        ? undefined
+        : normalizeSpecializedPoints(
+            block.tool,
+            block.points?.map((point) => ({
+              x: clamp(
+                Math.round(point.x * pointScaleX),
+                0,
+                block.tool === "pen" && block.pointSpace === "vertices"
+                  ? w
+                  : w - 1,
+              ),
+              y: clamp(
+                Math.round(point.y * pointScaleY),
+                0,
+                block.tool === "pen" && block.pointSpace === "vertices"
+                  ? h
+                  : h - 1,
+              ),
+            })),
+            w,
+            h,
+            block.pointSpace,
+          );
+    return { ...block, x, y, w, h, points, unionCells };
+  });
+
+  const byId = new Map(remapped.map((block) => [block.id, block]));
+  for (let pass = 0; pass < remapped.length; pass += 1) {
+    let changed = false;
+    remapped.forEach((block, index) => {
+      const parent = block.parentId ? byId.get(block.parentId) : undefined;
+      if (!parent) return;
+      const w = Math.min(block.w, parent.w);
+      const h = Math.min(block.h, parent.h);
+      const x = clamp(block.x, parent.x, parent.x + parent.w - w);
+      const y = clamp(block.y, parent.y, parent.y + parent.h - h);
+      if (x !== block.x || y !== block.y || w !== block.w || h !== block.h) {
+        const repaired = {
+          ...block,
+          x,
+          y,
+          w,
+          h,
+          points:
+            block.tool === "pen" && block.unionCells?.length
+              ? undefined
+              : normalizeSpecializedPoints(
+                  block.tool,
+                  block.points?.map((point) => ({
+                    x: clamp(point.x, 0, block.pointSpace === "vertices" ? w : w - 1),
+                    y: clamp(point.y, 0, block.pointSpace === "vertices" ? h : h - 1),
+                  })),
+                  w,
+                  h,
+                  block.pointSpace,
+                ),
+          unionCells: block.unionCells?.filter(
+            (cell) => cell.x < w && cell.y < h,
+          ),
+        };
+        remapped[index] = repaired;
+        byId.set(repaired.id, repaired);
+        changed = true;
+      }
+    });
+    if (!changed) break;
+  }
+  return remapped;
+}
+
+export function normalizeProjectGrids(project: ProjectState): ProjectState {
+  return {
+    ...project,
+    screens: project.screens.map((screen) => {
+      const inferredCellSize =
+        screen.grid.cellSize ??
+        Math.floor(
+          Math.min(
+            screen.grid.width / screen.grid.columns,
+            screen.grid.height / screen.grid.rows,
+          ),
+        );
+      const cellSize = clamp(inferredCellSize, 24, 64);
+      const counts = gridCountsForCellSize(
+        screen.grid.width,
+        screen.grid.height,
+        cellSize,
+      );
+      const gridChanged =
+        counts.columns !== screen.grid.columns ||
+        counts.rows !== screen.grid.rows;
+      const remappedBlocks = gridChanged
+        ? remapBlocksToGrid(
+            screen.blocks,
+            screen.grid.columns,
+            screen.grid.rows,
+            counts.columns,
+            counts.rows,
+          )
+        : screen.blocks;
+      return {
+        ...screen,
+        grid: {
+          ...screen.grid,
+          ...counts,
+        },
+        blocks: remappedBlocks.map((block) => {
+          if (block.tool === "arrow") {
+            return {
+              ...block,
+              arrowStartAnchor: "center",
+              arrowEndAnchor: "center",
+            };
+          }
+          if (
+            block.tool !== "pen" ||
+            block.unionCells?.length ||
+            !block.points?.length
+          ) {
+            return block;
+          }
+          try {
+            const absoluteVertices = block.points.reduce<GridCell[]>(
+              (path, point) =>
+                extendOrthogonalPath(path, {
+                  x: block.x + point.x,
+                  y: block.y + point.y,
+                }),
+              [],
+            );
+            const closed = extendOrthogonalPath(
+              absoluteVertices,
+              absoluteVertices[0],
+            );
+            const validation = validatePolygon(closed);
+            if (!validation.valid) return block;
+            const occupied = normalizeCells(
+              rasterizeOrthogonalPolygon(validation.vertices),
+            );
+            return {
+              ...block,
+              x: occupied.frame.x,
+              y: occupied.frame.y,
+              w: occupied.frame.width,
+              h: occupied.frame.height,
+              points: validation.vertices.map((point) => ({
+                x: point.x - occupied.frame.x,
+                y: point.y - occupied.frame.y,
+              })),
+              pointSpace: "vertices",
+              unionCells: occupied.relativeCells,
+            };
+          } catch {
+            return block;
+          }
+        }),
+      };
+    }),
+  };
 }
 
 function getDescendantIds(screen: StudioScreen, rootId: string): Set<string> {
@@ -520,18 +752,6 @@ function polygonSelfIntersects(points: GridCell[]): boolean {
     }
   }
   return false;
-}
-
-function simplifyPolygon(points: GridCell[]): GridCell[] {
-  if (points.length < 4) return points;
-  return points.filter((point, index) => {
-    const previous = points[(index - 1 + points.length) % points.length];
-    const next = points[(index + 1) % points.length];
-    return (
-      (point.x - previous.x) * (next.y - point.y) !==
-      (point.y - previous.y) * (next.x - point.x)
-    );
-  });
 }
 
 function specializedPointsAreValid(
@@ -674,13 +894,14 @@ function exportBlockMarkup(
     screen.grid.height,
     screen.grid.columns,
     screen.grid.rows,
+    screen.grid.cellSize,
   );
   const exportGap = Math.min(
     screen.grid.gap,
     Math.max(0, metrics.cellSize - 1),
   );
   const visualRectFor = (item: StudioBlock) =>
-    item.tool === "arrow" || item.kind === "compound"
+    item.tool === "arrow" || item.kind === "compound" || item.unionCells?.length
       ? {
           x: metrics.offsetX + item.x * metrics.cellSize,
           y: metrics.offsetY + item.y * metrics.cellSize,
@@ -739,29 +960,30 @@ function exportBlockMarkup(
     block.tool === "text"
       ? `data-text-anchor="${escapeHtml(block.textAnchor ?? "center")}"`
       : "",
-    block.tool === "arrow"
-      ? `data-arrow-start-anchor="${escapeHtml(block.arrowStartAnchor ?? "center")}"`
-      : "",
-    block.tool === "arrow"
-      ? `data-arrow-end-anchor="${escapeHtml(block.arrowEndAnchor ?? "center")}"`
-      : "",
   ]
     .filter(Boolean)
     .join(" ");
 
   let visual = `<span class="block-label">${escapeHtml(blockLabel(block))}</span>`;
-  if (block.kind === "compound" && block.unionCells?.length) {
+  if (
+    (block.kind === "compound" || block.tool === "pen") &&
+    block.unionCells?.length
+  ) {
     const occupied = new Set(
       block.unionCells.map((cell) => `${cell.x}:${cell.y}`),
     );
     visual = `<span class="union-cells" aria-hidden="true">${block.unionCells
       .map((cell) => {
         const inset = exportGap / 2;
-        const topInset = occupied.has(`${cell.x}:${cell.y - 1}`) ? 0 : inset;
-        const rightInset = occupied.has(`${cell.x + 1}:${cell.y}`) ? 0 : inset;
-        const bottomInset = occupied.has(`${cell.x}:${cell.y + 1}`) ? 0 : inset;
-        const leftInset = occupied.has(`${cell.x - 1}:${cell.y}`) ? 0 : inset;
-        return `<i style="left:${cell.x * metrics.cellSize + leftInset}px;top:${cell.y * metrics.cellSize + topInset}px;width:${metrics.cellSize - leftInset - rightInset}px;height:${metrics.cellSize - topInset - bottomInset}px;border-top-width:${topInset ? "var(--stroke-width)" : 0};border-right-width:${rightInset ? "var(--stroke-width)" : 0};border-bottom-width:${bottomInset ? "var(--stroke-width)" : 0};border-left-width:${leftInset ? "var(--stroke-width)" : 0}"></i>`;
+        const topExposed = !occupied.has(`${cell.x}:${cell.y - 1}`);
+        const rightExposed = !occupied.has(`${cell.x + 1}:${cell.y}`);
+        const bottomExposed = !occupied.has(`${cell.x}:${cell.y + 1}`);
+        const leftExposed = !occupied.has(`${cell.x - 1}:${cell.y}`);
+        const topInset = topExposed ? inset : 0;
+        const rightInset = rightExposed ? inset : 0;
+        const bottomInset = bottomExposed ? inset : 0;
+        const leftInset = leftExposed ? inset : 0;
+        return `<i style="left:${cell.x * metrics.cellSize + leftInset}px;top:${cell.y * metrics.cellSize + topInset}px;width:${metrics.cellSize - leftInset - rightInset}px;height:${metrics.cellSize - topInset - bottomInset}px;border-top-width:${topExposed ? "var(--stroke-width)" : 0};border-right-width:${rightExposed ? "var(--stroke-width)" : 0};border-bottom-width:${bottomExposed ? "var(--stroke-width)" : 0};border-left-width:${leftExposed ? "var(--stroke-width)" : 0};border-top-left-radius:${topExposed && leftExposed ? "var(--radius)" : 0};border-top-right-radius:${topExposed && rightExposed ? "var(--radius)" : 0};border-bottom-right-radius:${bottomExposed && rightExposed ? "var(--radius)" : 0};border-bottom-left-radius:${bottomExposed && leftExposed ? "var(--radius)" : 0}"></i>`;
       })
       .join("")}</span><span class="block-label">${escapeHtml(blockLabel(block))}</span>`;
   } else if (block.tool === "pen" && block.points?.length) {
@@ -779,13 +1001,13 @@ function exportBlockMarkup(
           { x: 0, y: 0 },
           { x: Math.max(0, block.w - 1), y: Math.max(0, block.h - 1) },
         ];
-    const routePoints = arrowDisplayHalfRoute(block, route)
+    const routePoints = arrowDisplayHalfRoute(route)
       .map(
         (point) =>
           `${(point.x2 / 2 / block.w) * 100},${(point.y2 / 2 / block.h) * 100}`,
       )
       .join(" ");
-    visual = `<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><defs><marker id="arrow-${escapeHtml(block.id)}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" /></marker></defs><polyline points="${escapeHtml(routePoints)}" marker-end="url(#arrow-${escapeHtml(block.id)})" /></svg><span class="block-label">${escapeHtml(block.label)}</span>`;
+    visual = `<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><defs><marker id="arrow-${escapeHtml(block.id)}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" /></marker></defs><polyline points="${escapeHtml(routePoints)}" marker-end="url(#arrow-${escapeHtml(block.id)})" /></svg>${block.label ? `<span class="block-label">${escapeHtml(block.label)}</span>` : ""}`;
   }
 
   const children = (childrenByParent.get(block.id) ?? [])
@@ -808,7 +1030,7 @@ export function buildScreenHtml(screen: StudioScreen): string {
   const markup = (childrenByParent.get(undefined) ?? [])
     .map((block) => exportBlockMarkup(block, screen, childrenByParent))
     .join("\n");
-  const css = `*{box-sizing:border-box}body{margin:0;padding:32px;background:#f4f0e7;color:#20201d;font-family:Arial,sans-serif;overflow:auto}.wireframe{position:relative;width:${screen.grid.width}px;height:${screen.grid.height}px;margin:auto;overflow:hidden;background:#fbf9f4;box-shadow:0 12px 40px #2f271c1a}.block{position:absolute;display:flex;align-items:center;justify-content:center;border:var(--stroke-width) solid var(--stroke);border-radius:var(--radius);background:color-mix(in srgb,var(--fill) calc(var(--opacity)*100%),transparent);color:#20201d}.block--text,.block--arrow,.block--pen{border-color:transparent;background:transparent;color:var(--ink)}.block-label{position:relative;z-index:2;max-width:90%;overflow:hidden;text-overflow:ellipsis;white-space:inherit;font-size:12px;font-weight:600}.block--text .block-label{padding:2px 4px;border-radius:2px;background:#fbf9f4e6;overflow-wrap:anywhere}.block svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;filter:drop-shadow(0 0 1.5px #fbf9f4) drop-shadow(0 0 1.5px #fbf9f4)}.block svg line,.block svg polyline,.block svg polygon{fill:none;stroke:var(--ink);stroke-width:2;vector-effect:non-scaling-stroke}.block svg marker path{fill:var(--ink);stroke:none}.block svg polygon{fill:color-mix(in srgb,var(--fill) calc(var(--opacity)*100%),transparent);stroke:var(--ink)}.block svg .pen-polygon{stroke-width:calc(var(--stroke-width)*2)}.union-cells{position:absolute;inset:0}.union-cells i{position:absolute;border-style:solid;border-color:var(--stroke);background:color-mix(in srgb,var(--fill) calc(var(--opacity)*100%),transparent)}.block--compound{border:0;background:transparent}@media(max-width:640px){body{padding:12px}}`;
+  const css = `*{box-sizing:border-box}body{margin:0;padding:32px;background:#f4f0e7;color:#20201d;font-family:Arial,sans-serif;overflow:auto}.wireframe{position:relative;width:${screen.grid.width}px;height:${screen.grid.height}px;margin:auto;overflow:hidden;background:#fbf9f4;box-shadow:0 12px 40px #2f271c1a}.block{position:absolute;display:flex;align-items:center;justify-content:center;border:var(--stroke-width) solid var(--stroke);border-radius:var(--radius);background:color-mix(in srgb,var(--fill) calc(var(--opacity)*100%),transparent);color:#20201d}.block--text,.block--arrow{border-color:transparent;background:transparent;color:var(--ink)}.block-label{position:relative;z-index:2;max-width:90%;overflow:hidden;text-overflow:ellipsis;white-space:inherit;font-size:12px;font-weight:600}.block--text .block-label{padding:2px 4px;border-radius:2px;background:#fbf9f4e6;overflow-wrap:anywhere}.block svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;filter:drop-shadow(0 0 1.5px #fbf9f4) drop-shadow(0 0 1.5px #fbf9f4)}.block svg line,.block svg polyline,.block svg polygon{fill:none;stroke:var(--ink);stroke-width:2;vector-effect:non-scaling-stroke}.block--arrow svg polyline{stroke-width:calc(var(--stroke-width) + 1.5px)}.block svg marker path{fill:var(--ink);stroke:none}.union-cells{position:absolute;inset:0}.union-cells i{position:absolute;border-style:solid;border-color:var(--stroke);background:color-mix(in srgb,var(--fill) calc(var(--opacity)*100%),transparent)}.block--compound,.block--pen[data-grid-cells]{border:0;background:transparent}@media(max-width:640px){body{padding:12px}}`;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -819,7 +1041,7 @@ export function buildScreenHtml(screen: StudioScreen): string {
   <style>${css}</style>
 </head>
 <body>
-  <main class="wireframe" aria-label="${escapeHtml(screen.name)} wireframe" data-grid-columns="${screen.grid.columns}" data-grid-rows="${screen.grid.rows}" data-screen-width="${screen.grid.width}" data-screen-height="${screen.grid.height}">
+  <main class="wireframe" aria-label="${escapeHtml(screen.name)} wireframe" data-grid-columns="${screen.grid.columns}" data-grid-rows="${screen.grid.rows}" data-grid-cell-size="${screen.grid.cellSize}" data-screen-width="${screen.grid.width}" data-screen-height="${screen.grid.height}">
 ${markup}
   </main>
 </body>
@@ -828,7 +1050,6 @@ ${markup}
 
 function defaultLabel(tool: Exclude<Tool, "select">) {
   if (tool === "text") return "Text label";
-  if (tool === "arrow") return "Flow";
   return "";
 }
 
@@ -845,8 +1066,8 @@ function createBlock(
     tool,
     kind: tool === "block" ? "plain" : "plain",
     label: defaultLabel(tool),
-    color: tool === "text" || tool === "arrow" || tool === "pen" ? "#2e2c28" : "#d9c6a5",
-    opacity: tool === "block" ? 28 : 100,
+    color: tool === "text" || tool === "arrow" ? "#2e2c28" : "#d9c6a5",
+    opacity: tool === "block" || tool === "pen" ? 28 : 100,
     borderColor: "#2e2c28",
     borderWidth: tool === "text" ? 0 : 1,
     radius: 2,
@@ -875,6 +1096,8 @@ function createBlock(
 
 function blockLabel(block: StudioBlock) {
   if (block.label) return block.label;
+  if (block.tool === "arrow") return "Arrow";
+  if (block.tool === "pen") return "Custom block";
   const names: Partial<Record<BlockKind, string>> = {
     container: "Container",
     image: "Image",
@@ -915,29 +1138,18 @@ function textAnchorStyle(anchor: TextAnchor = "center"): CSSProperties {
   return { alignItems: vertical, justifyContent: horizontal };
 }
 
-function arrowDisplayHalfRoute(block: StudioBlock, route: GridCell[]) {
-  let path: HalfGridPoint[] = route.map((point) => ({
+function arrowRouteBetweenCells(start: GridCell, end: GridCell): GridCell[] {
+  if (start.x === end.x || start.y === end.y) {
+    return [start, end];
+  }
+  return [start, { x: end.x, y: start.y }, end];
+}
+
+function arrowDisplayHalfRoute(route: GridCell[]) {
+  return route.map((point) => ({
     x2: point.x * 2 + 1,
     y2: point.y * 2 + 1,
   }));
-  try {
-    path = moveArrowEndpoint(
-      path,
-      "start",
-      cellAnchorToHalfGrid(route[0], block.arrowStartAnchor ?? "center"),
-    );
-    path = moveArrowEndpoint(
-      path,
-      "end",
-      cellAnchorToHalfGrid(
-        route[route.length - 1],
-        block.arrowEndAnchor ?? "center",
-      ),
-    );
-  } catch {
-    // Legacy routes still render from their valid cell centers.
-  }
-  return path;
 }
 
 function roundedOrthogonalPath(
@@ -1068,6 +1280,7 @@ export function WireframeStudio() {
         activeScreen?.grid.height ?? DEFAULT_GRID.height,
         activeScreen?.grid.columns ?? DEFAULT_GRID.columns,
         activeScreen?.grid.rows ?? DEFAULT_GRID.rows,
+        activeScreen?.grid.cellSize ?? DEFAULT_GRID.cellSize,
       ),
     [activeScreen],
   );
@@ -1158,7 +1371,7 @@ export function WireframeStudio() {
         if (saved) {
           const parsed: unknown = JSON.parse(saved);
           if (isStoredProject(parsed)) {
-            setProject(parsed);
+            setProject(normalizeProjectGrids(parsed));
           } else {
             setNotice("Stored project was invalid; a fresh project was opened");
           }
@@ -1408,8 +1621,11 @@ export function WireframeStudio() {
         (item) => item.id === projectRef.current.activeScreenId,
       );
       if (!draft || !screen) return;
-      const simplified = simplifyPolygon(draft.vertices);
-      const validation = validatePolygon(simplified);
+      const closedVertices = extendOrthogonalPath(
+        draft.vertices,
+        draft.vertices[0],
+      );
+      const validation = validatePolygon(closedVertices);
       if (!validation.valid) {
         setNotice(
           validation.reason === "self-intersection"
@@ -1418,23 +1634,25 @@ export function WireframeStudio() {
         );
         return;
       }
-      const minimumX = Math.min(...simplified.map((point) => point.x));
-      const minimumY = Math.min(...simplified.map((point) => point.y));
-      const maximumX = Math.max(...simplified.map((point) => point.x));
-      const maximumY = Math.max(...simplified.map((point) => point.y));
-      const rect = {
-        x: minimumX,
-        y: minimumY,
-        w: maximumX - minimumX,
-        h: maximumY - minimumY,
-      };
-      if (rect.w < 1 || rect.h < 1) {
-        setNotice("Pen shapes need width and height");
+      const orthogonalVertices = validation.vertices;
+      let occupied: ReturnType<typeof normalizeCells>;
+      try {
+        occupied = normalizeCells(
+          rasterizeOrthogonalPolygon(orthogonalVertices),
+        );
+      } catch {
+        setNotice("Draw a closed shape made from horizontal and vertical edges");
         return;
       }
-      const points = simplified.map((point) => ({
-        x: point.x - minimumX,
-        y: point.y - minimumY,
+      const rect = {
+        x: occupied.frame.x,
+        y: occupied.frame.y,
+        w: occupied.frame.width,
+        h: occupied.frame.height,
+      };
+      const points = orthogonalVertices.map((point) => ({
+        x: point.x - occupied.frame.x,
+        y: point.y - occupied.frame.y,
       }));
       const block = {
         ...createBlock(
@@ -1445,6 +1663,7 @@ export function WireframeStudio() {
           forceSibling || draft.forceSibling,
         ),
         pointSpace: "vertices" as const,
+        unionCells: occupied.relativeCells,
       };
       updateActiveScreen(
         (current) => ({ ...current, blocks: [...current.blocks, block] }),
@@ -1483,12 +1702,12 @@ export function WireframeStudio() {
       }
       const next = {
         ...draft,
-        vertices: [...draft.vertices, vertex],
+        vertices: extendOrthogonalPath(draft.vertices, vertex),
         hover: vertex,
       };
       penDraftRef.current = next;
       setPenDraft(next);
-      setNotice(`${next.vertices.length} pen points — click the first point to close`);
+      setNotice(`${next.vertices.length} corners — click the first point to close`);
     },
     [closePenDraft],
   );
@@ -1528,7 +1747,7 @@ export function WireframeStudio() {
     };
     interactionRef.current = nextInteraction;
     setInteraction(nextInteraction);
-    setPreviewRect(normalizeRect(cell, cell));
+    setPreviewRect(tool === "arrow" ? null : normalizeRect(cell, cell));
     historyRef.current.push(cloneProject(projectRef.current));
     futureBeforeInteractionRef.current = futureRef.current.map(cloneProject);
     futureRef.current = [];
@@ -1650,11 +1869,17 @@ export function WireframeStudio() {
     block: StudioBlock,
     relativeRun: UnionBoundaryRun,
   ) => {
-    if (!activeScreen || block.kind !== "compound" || !block.unionCells?.length) return;
+    if (
+      !activeScreen ||
+      (block.kind !== "compound" && block.tool !== "pen") ||
+      !block.unionCells?.length
+    ) {
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
     if (getDescendantIds(activeScreen, block.id).size) {
-      setNotice("Move nested blocks out before reshaping this union");
+      setNotice("Move nested blocks out before reshaping this block");
       return;
     }
     const position = pointToGridPosition(event.clientX, event.clientY);
@@ -1698,12 +1923,7 @@ export function WireframeStudio() {
     block: StudioBlock,
     edit:
       | { mode: "arrow-endpoint"; endpoint: "start" | "end" }
-      | { mode: "arrow-segment"; segmentIndex: number }
-      | {
-          mode: "arrow-synthetic-segment";
-          endpoint: "start" | "end";
-          axis: "x" | "y";
-        },
+      | { mode: "arrow-segment"; segmentIndex: number },
   ) => {
     if (!activeScreen || block.tool !== "arrow") return;
     const route = block.points?.length
@@ -1724,7 +1944,7 @@ export function WireframeStudio() {
     let nextInteraction:
       | ArrowEndpointInteraction
       | ArrowSegmentInteraction
-      | ArrowSyntheticSegmentInteraction;
+      | null = null;
     if (edit.mode === "arrow-endpoint") {
       nextInteraction = {
         mode: "arrow-endpoint",
@@ -1748,22 +1968,8 @@ export function WireframeStudio() {
         originalPoints,
         startNormal: start.y === end.y ? position.y : position.x,
       };
-    } else {
-      const position = pointToGridPosition(event.clientX, event.clientY);
-      if (!position) {
-        historyRef.current.pop();
-        futureRef.current = futureBeforeInteractionRef.current;
-        return;
-      }
-      nextInteraction = {
-        mode: "arrow-synthetic-segment",
-        blockId: block.id,
-        endpoint: edit.endpoint,
-        axis: edit.axis,
-        originalPoints,
-        startNormal: edit.axis === "x" ? position.x : position.y,
-      };
     }
+    if (!nextInteraction) return;
     interactionRef.current = nextInteraction;
     setInteraction(nextInteraction);
   };
@@ -1775,7 +1981,7 @@ export function WireframeStudio() {
   ) => {
     if (!activeScreen || !block.unionCells?.length) return;
     if (getDescendantIds(activeScreen, block.id).size) {
-      setNotice("Move nested blocks out before reshaping this union");
+      setNotice("Move nested blocks out before reshaping this block");
       return;
     }
     const run: UnionBoundaryRun =
@@ -1804,7 +2010,7 @@ export function WireframeStudio() {
       { maxX: activeScreen.grid.columns, maxY: activeScreen.grid.rows },
     );
     if (!result.ok) {
-      setNotice("That union edge cannot move farther");
+      setNotice("That block edge cannot move farther");
       return;
     }
     updateActiveScreen(
@@ -1816,14 +2022,18 @@ export function WireframeStudio() {
                 ...candidate,
                 x: result.frame.x,
                 y: result.frame.y,
-                w: result.frame.width,
-                h: result.frame.height,
-                unionCells: result.relativeCells,
+                  w: result.frame.width,
+                  h: result.frame.height,
+                  unionCells: result.relativeCells,
+                  points:
+                    candidate.tool === "pen"
+                      ? undefined
+                      : candidate.points,
               }
             : candidate,
         ),
       }),
-      "Union boundary reshaped",
+        "Block boundary reshaped",
     );
   };
 
@@ -1865,7 +2075,11 @@ export function WireframeStudio() {
                 };
               })(),
             )
-          : moveArrowSegment(halfPath, edit.segmentIndex, edit.delta * 2);
+          : moveArrowSegmentWithBend(
+              halfPath,
+              edit.segmentIndex,
+              edit.delta * 2,
+            );
       if (
         moved.some(
           (point) =>
@@ -1947,6 +2161,10 @@ export function WireframeStudio() {
                     w: result.frame.width,
                     h: result.frame.height,
                     unionCells: result.relativeCells,
+                    points:
+                      block.tool === "pen"
+                        ? undefined
+                        : block.points,
                   }
                 : block,
             ),
@@ -1962,8 +2180,7 @@ export function WireframeStudio() {
 
       if (
         active.mode === "arrow-endpoint" ||
-        active.mode === "arrow-segment" ||
-        active.mode === "arrow-synthetic-segment"
+        active.mode === "arrow-segment"
       ) {
         const halfPath: HalfGridPoint[] = active.originalPoints.map((point) => ({
           x2: point.x * 2 + 1,
@@ -1976,32 +2193,18 @@ export function WireframeStudio() {
               x2: cell.x * 2 + 1,
               y2: cell.y * 2 + 1,
             });
-          } else if (active.mode === "arrow-segment") {
+          } else {
             const position = pointToGridPosition(event.clientX, event.clientY);
             if (!position) return;
             const segmentStart = active.originalPoints[active.segmentIndex];
             const segmentEnd = active.originalPoints[active.segmentIndex + 1];
             const currentNormal =
               segmentStart.y === segmentEnd.y ? position.y : position.x;
-            moved = moveArrowSegment(
+            moved = moveArrowSegmentWithBend(
               halfPath,
               active.segmentIndex,
               Math.round(currentNormal - active.startNormal) * 2,
             );
-          } else {
-            const position = pointToGridPosition(event.clientX, event.clientY);
-            if (!position) return;
-            const endpoint =
-              active.endpoint === "start"
-                ? halfPath[0]
-                : halfPath[halfPath.length - 1];
-            const currentNormal =
-              active.axis === "x" ? position.x : position.y;
-            const delta = Math.round(currentNormal - active.startNormal) * 2;
-            moved = moveArrowEndpoint(halfPath, active.endpoint, {
-              x2: endpoint.x2 + (active.axis === "x" ? delta : 0),
-              y2: endpoint.y2 + (active.axis === "y" ? delta : 0),
-            });
           }
           if (
             moved.some(
@@ -2046,34 +2249,11 @@ export function WireframeStudio() {
       }
 
       if (active.mode === "draw") {
-        const points =
-          active.tool === "pen" &&
-          active.points[active.points.length - 1]?.x !== cell.x &&
-          active.points[active.points.length - 1]?.y !== cell.y
-            ? [...active.points, cell]
-            : active.tool === "pen" &&
-                (active.points[active.points.length - 1]?.x !== cell.x ||
-                  active.points[active.points.length - 1]?.y !== cell.y)
-              ? [...active.points, cell]
-              : active.points;
-        const updated = { ...active, current: cell, points };
+        const updated = { ...active, current: cell };
         interactionRef.current = updated;
         setInteraction(updated);
         setPreviewRect(
-          active.tool === "pen" && points.length
-            ? {
-                x: Math.min(...points.map((point) => point.x)),
-                y: Math.min(...points.map((point) => point.y)),
-                w:
-                  Math.max(...points.map((point) => point.x)) -
-                  Math.min(...points.map((point) => point.x)) +
-                  1,
-                h:
-                  Math.max(...points.map((point) => point.y)) -
-                  Math.min(...points.map((point) => point.y)) +
-                  1,
-              }
-            : normalizeRect(active.start, cell),
+          active.tool === "arrow" ? null : normalizeRect(active.start, cell),
         );
         return;
       }
@@ -2183,11 +2363,7 @@ export function WireframeStudio() {
                     point.y !== points[index - 1].y,
                 )
               : active.tool === "arrow"
-                ? [
-                    active.start,
-                    { x: active.current.x, y: active.start.y },
-                    active.current,
-                  ].filter(
+                ? arrowRouteBetweenCells(active.start, active.current).filter(
                     (point, index, points) =>
                       index === 0 ||
                       point.x !== points[index - 1].x ||
@@ -2348,12 +2524,12 @@ export function WireframeStudio() {
           historyRef.current.pop();
           futureRef.current = futureBeforeInteractionRef.current;
           futureBeforeInteractionRef.current = [];
-          setNotice("Union edge selected");
+          setNotice("Block edge selected");
           interactionRef.current = null;
           setInteraction(null);
           return;
         }
-        setNotice("Union boundary reshaped");
+        setNotice("Block boundary reshaped");
       } else {
         const current = projectRef.current.screens
           .find((screen) => screen.id === projectRef.current.activeScreenId)
@@ -2616,8 +2792,23 @@ export function WireframeStudio() {
           else closeDrawer("right");
           return;
         }
-        setSelectedIds([]);
-        setTool("select");
+        if (tool !== "select") {
+          setTool("select");
+          setNotice("Select tool active");
+          return;
+        }
+        if (selectedIds.length) {
+          const selected = activeScreen?.blocks.find(
+            (block) => block.id === selectedIds[selectedIds.length - 1],
+          );
+          if (selected?.parentId) {
+            setSelectedIds([selected.parentId]);
+            setNotice("Parent block selected");
+          } else {
+            setSelectedIds([]);
+            setNotice("Selection cleared");
+          }
+        }
         return;
       }
       if (event.key.startsWith("Arrow") && selectedIds.length) {
@@ -2648,6 +2839,7 @@ export function WireframeStudio() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     cancelActiveInteraction,
+    activeScreen,
     chooseTool,
     closeDrawer,
     deleteSelected,
@@ -2658,7 +2850,8 @@ export function WireframeStudio() {
     reorderSelected,
     resizeSelectedByKeyboard,
     rightOpen,
-    selectedIds.length,
+    selectedIds,
+    tool,
     undo,
   ]);
 
@@ -2754,14 +2947,28 @@ export function WireframeStudio() {
     setSelectedIds([]);
   };
 
-  const updateGrid = (patch: Partial<GridSettings>) => {
+  const updateGrid = (patch: Partial<GridSettings>, addHistory = true) => {
     updateActiveScreen(
       (screen) => {
-        const grid = { ...screen.grid, ...patch };
+        const requested = { ...screen.grid, ...patch };
+        const cellSize = clamp(
+          Math.round(requested.cellSize ?? DEFAULT_GRID.cellSize),
+          24,
+          64,
+        );
+        const grid = {
+          ...requested,
+          ...gridCountsForCellSize(
+            requested.width,
+            requested.height,
+            cellSize,
+          ),
+        };
         const fidelityChanged =
           grid.columns !== screen.grid.columns || grid.rows !== screen.grid.rows;
-        const scaleX = grid.columns / screen.grid.columns;
-        const scaleY = grid.rows / screen.grid.rows;
+        const densityChanged = cellSize !== screen.grid.cellSize;
+        const scaleX = densityChanged ? grid.columns / screen.grid.columns : 1;
+        const scaleY = densityChanged ? grid.rows / screen.grid.rows : 1;
         const scaledBlocks = screen.blocks.map((block) => {
             if (!fidelityChanged) return block;
             const minimumWidth =
@@ -2858,7 +3065,10 @@ export function WireframeStudio() {
               y,
               w,
               h,
-              points,
+              points:
+                block.tool === "pen" && unionCells?.length
+                  ? undefined
+                  : points,
               unionCells,
             };
           });
@@ -2885,24 +3095,26 @@ export function WireframeStudio() {
                   h,
                   points: normalizeSpecializedPoints(
                     block.tool,
-                    block.points?.map((point) => ({
-                      x: clamp(
-                        point.x,
-                        0,
-                        block.tool === "pen" &&
-                          block.pointSpace === "vertices"
-                          ? w
-                          : w - 1,
-                      ),
-                      y: clamp(
-                        point.y,
-                        0,
-                        block.tool === "pen" &&
-                          block.pointSpace === "vertices"
-                          ? h
-                          : h - 1,
-                      ),
-                    })),
+                    block.tool === "pen" && block.unionCells?.length
+                      ? undefined
+                      : block.points?.map((point) => ({
+                          x: clamp(
+                            point.x,
+                            0,
+                            block.tool === "pen" &&
+                              block.pointSpace === "vertices"
+                              ? w
+                              : w - 1,
+                          ),
+                          y: clamp(
+                            point.y,
+                            0,
+                            block.tool === "pen" &&
+                              block.pointSpace === "vertices"
+                              ? h
+                              : h - 1,
+                          ),
+                        })),
                     w,
                     h,
                     block.pointSpace,
@@ -2925,9 +3137,12 @@ export function WireframeStudio() {
           blocks: scaledBlocks,
         };
       },
-      patch.columns !== undefined || patch.rows !== undefined
-        ? "Grid fidelity remapped"
+      patch.cellSize !== undefined
+        ? "Cell size updated"
+        : patch.width !== undefined || patch.height !== undefined
+          ? "Canvas and grid resized"
         : "Grid settings updated",
+      addHistory,
     );
   };
 
@@ -3047,19 +3262,6 @@ export function WireframeStudio() {
       },
       "Position updated",
     );
-  };
-
-  const updateSpecializedPoints = (points: GridCell[], message: string) => {
-    if (!primaryBlock) return;
-    if (!specializedPointsAreValid(primaryBlock.tool, points)) {
-      setNotice(
-        primaryBlock.tool === "arrow"
-          ? "Arrow segments and endpoints must remain distinct"
-          : "Pen vertices must form a non-crossing shape with visible area",
-      );
-      return;
-    }
-    updateSelectedBlocks({ points }, message);
   };
 
   const unionSelection = () => {
@@ -3591,10 +3793,13 @@ export function WireframeStudio() {
                       aria-hidden="true"
                     >
                       <polyline
-                        points={[
-                          ...penDraft.vertices,
-                          ...(penDraft.hover ? [penDraft.hover] : []),
-                        ]
+                        points={(penDraft.hover
+                          ? extendOrthogonalPath(
+                              penDraft.vertices,
+                              penDraft.hover,
+                            )
+                          : penDraft.vertices
+                        )
                           .map((point) => `${point.x},${point.y}`)
                           .join(" ")}
                       />
@@ -3621,6 +3826,51 @@ export function WireframeStudio() {
                     </span>
                   </div>
                 )}
+
+                {interaction?.mode === "draw" &&
+                  interaction.tool === "arrow" && (
+                    <div
+                      className="wf-arrow-draft"
+                      style={{
+                        left: `${gridMetrics.offsetX}px`,
+                        top: `${gridMetrics.offsetY}px`,
+                        width: `${gridMetrics.gridWidth}px`,
+                        height: `${gridMetrics.gridHeight}px`,
+                      }}
+                      aria-hidden="true"
+                    >
+                      <svg
+                        viewBox={`0 0 ${activeScreen.grid.columns} ${activeScreen.grid.rows}`}
+                        preserveAspectRatio="none"
+                      >
+                        <defs>
+                          <marker
+                            id="arrow-draft-head"
+                            viewBox="0 0 10 10"
+                            refX="8"
+                            refY="5"
+                            markerWidth="6"
+                            markerHeight="6"
+                            orient="auto-start-reverse"
+                          >
+                            <path d="M 0 0 L 10 5 L 0 10 z" />
+                          </marker>
+                        </defs>
+                        <path
+                          d={roundedOrthogonalPath(
+                            arrowRouteBetweenCells(
+                              interaction.start,
+                              interaction.current,
+                            ).map((point) => ({
+                              x: point.x + 0.5,
+                              y: point.y + 0.5,
+                            })),
+                          )}
+                          markerEnd="url(#arrow-draft-head)"
+                        />
+                      </svg>
+                    </div>
+                  )}
 
                 {canvasFocused && tool !== "select" && (
                   <span
@@ -3662,7 +3912,9 @@ export function WireframeStudio() {
                     ? activeScreen.blocks.find((candidate) => candidate.id === block.parentId)
                     : undefined;
                   const frameStyle =
-                    block.tool === "arrow" || block.kind === "compound"
+                    block.tool === "arrow" ||
+                    block.kind === "compound" ||
+                    block.unionCells?.length
                       ? {
                           left: `${gridMetrics.offsetX + block.x * gridMetrics.cellSize}px`,
                           top: `${gridMetrics.offsetY + block.y * gridMetrics.cellSize}px`,
@@ -3729,25 +3981,22 @@ export function WireframeStudio() {
                       aria-pressed={isSelected}
                       aria-label={`${block.tool} ${block.kind}, ${blockLabel(block)}, column ${block.x + 1}, row ${block.y + 1}, ${block.w} by ${block.h} cells${parent ? `, nested inside ${blockLabel(parent)}` : ", top level"}`}
                     >
-                      {block.kind === "compound" && block.unionCells ? (
+                      {(block.kind === "compound" || block.tool === "pen") &&
+                      block.unionCells ? (
                         <div className="wf-union-shape" aria-hidden="true">
                           {block.unionCells.map((cell) => {
                             const occupied = new Set(
                               block.unionCells?.map((item) => `${item.x}:${item.y}`),
                             );
+                            const exposedTop = !occupied.has(`${cell.x}:${cell.y - 1}`);
+                            const exposedRight = !occupied.has(`${cell.x + 1}:${cell.y}`);
+                            const exposedBottom = !occupied.has(`${cell.x}:${cell.y + 1}`);
+                            const exposedLeft = !occupied.has(`${cell.x - 1}:${cell.y}`);
                             const inset = effectiveGridGap / 2;
-                            const insetTop = occupied.has(`${cell.x}:${cell.y - 1}`)
-                              ? 0
-                              : inset;
-                            const insetRight = occupied.has(`${cell.x + 1}:${cell.y}`)
-                              ? 0
-                              : inset;
-                            const insetBottom = occupied.has(`${cell.x}:${cell.y + 1}`)
-                              ? 0
-                              : inset;
-                            const insetLeft = occupied.has(`${cell.x - 1}:${cell.y}`)
-                              ? 0
-                              : inset;
+                            const insetTop = exposedTop ? inset : 0;
+                            const insetRight = exposedRight ? inset : 0;
+                            const insetBottom = exposedBottom ? inset : 0;
+                            const insetLeft = exposedLeft ? inset : 0;
                             return (
                               <i
                                 key={`${cell.x}:${cell.y}`}
@@ -3757,10 +4006,26 @@ export function WireframeStudio() {
                                     top: `calc(${(cell.y / block.h) * 100}% + ${insetTop}px)`,
                                     width: `calc(${100 / block.w}% - ${insetLeft + insetRight}px)`,
                                     height: `calc(${100 / block.h}% - ${insetTop + insetBottom}px)`,
-                                    borderTopWidth: occupied.has(`${cell.x}:${cell.y - 1}`) ? 0 : block.borderWidth,
-                                    borderRightWidth: occupied.has(`${cell.x + 1}:${cell.y}`) ? 0 : block.borderWidth,
-                                    borderBottomWidth: occupied.has(`${cell.x}:${cell.y + 1}`) ? 0 : block.borderWidth,
-                                    borderLeftWidth: occupied.has(`${cell.x - 1}:${cell.y}`) ? 0 : block.borderWidth,
+                                    borderTopWidth: exposedTop ? block.borderWidth : 0,
+                                    borderRightWidth: exposedRight ? block.borderWidth : 0,
+                                    borderBottomWidth: exposedBottom ? block.borderWidth : 0,
+                                    borderLeftWidth: exposedLeft ? block.borderWidth : 0,
+                                    borderTopLeftRadius:
+                                      exposedTop && exposedLeft
+                                        ? block.radius
+                                        : 0,
+                                    borderTopRightRadius:
+                                      exposedTop && exposedRight
+                                        ? block.radius
+                                        : 0,
+                                    borderBottomRightRadius:
+                                      exposedBottom && exposedRight
+                                        ? block.radius
+                                        : 0,
+                                    borderBottomLeftRadius:
+                                      exposedBottom && exposedLeft
+                                        ? block.radius
+                                        : 0,
                                   } as CSSProperties
                                 }
                               />
@@ -3771,7 +4036,7 @@ export function WireframeStudio() {
 
                       {isSelected &&
                         selectedIds.length === 1 &&
-                        block.kind === "compound" &&
+                        (block.kind === "compound" || block.tool === "pen") &&
                         block.unionCells?.length
                         ? deriveUnionBoundaryRuns(block.unionCells).map((run) => (
                             <button
@@ -3811,21 +4076,29 @@ export function WireframeStudio() {
                                   s: "ArrowUp",
                                   w: "ArrowRight",
                                 }[run.side];
+                                if (event.key.startsWith("Arrow")) {
+                                  event.preventDefault();
+                                  event.stopPropagation();
+                                }
                                 if (
                                   event.key !== outwardKey &&
                                   event.key !== inwardKey
                                 ) {
                                   return;
                                 }
-                                event.preventDefault();
-                                event.stopPropagation();
                                 resizeUnionFromKeyboard(
                                   block,
                                   run,
                                   event.key === outwardKey ? 1 : -1,
                                 );
                               }}
-                              aria-label={`Drag ${run.side} union edge`}
+                              aria-label={`Resize ${
+                                { n: "top", e: "right", s: "bottom", w: "left" }[
+                                  run.side
+                                ]
+                              } ${block.tool === "pen" ? "custom block" : "union"} edge, ${
+                                run.axis === "horizontal" ? "columns" : "rows"
+                              } ${run.start + 1} through ${run.end}`}
                               title="Drag, or use perpendicular arrow keys"
                             />
                           ))
@@ -3838,9 +4111,7 @@ export function WireframeStudio() {
                               { x: 0, y: 0 },
                               { x: Math.max(0, block.w - 1), y: Math.max(0, block.h - 1) },
                             ];
-                            const displayRoute = arrowDisplayHalfRoute(block, route);
-                            const displayRouteInsertedElbow =
-                              displayRoute.length > route.length;
+                            const displayRoute = arrowDisplayHalfRoute(route);
                             const svgPositions = displayRoute.map((point) => ({
                               x: point.x2 / 2,
                               y: point.y2 / 2,
@@ -3928,26 +4199,9 @@ export function WireframeStudio() {
                                     )}
                                     {positions.slice(0, -1).map((position, segmentIndex) => {
                                       const next = positions[segmentIndex + 1];
-                                      const storedSegmentIndex = Math.min(
-                                        segmentIndex,
-                                        route.length - 2,
-                                      );
-                                      const storedStart = route[storedSegmentIndex];
-                                      const storedEnd = route[storedSegmentIndex + 1];
-                                      const storedHorizontal =
-                                        storedStart.y === storedEnd.y;
                                       const horizontal =
                                         Math.abs(next.x - position.x) >=
                                         Math.abs(next.y - position.y);
-                                      const synthetic =
-                                        displayRouteInsertedElbow ||
-                                        horizontal !== storedHorizontal ||
-                                        segmentIndex >= route.length - 1;
-                                      const syntheticEndpoint =
-                                        segmentIndex < (positions.length - 1) / 2
-                                          ? "start"
-                                          : "end";
-                                      const syntheticAxis = horizontal ? "y" : "x";
                                       return (
                                         <button
                                           type="button"
@@ -3974,16 +4228,10 @@ export function WireframeStudio() {
                                             beginArrowInteraction(
                                               event,
                                               block,
-                                              synthetic
-                                                ? {
-                                                    mode: "arrow-synthetic-segment",
-                                                    endpoint: syntheticEndpoint,
-                                                    axis: syntheticAxis,
-                                                  }
-                                                : {
-                                                    mode: "arrow-segment",
-                                                    segmentIndex: storedSegmentIndex,
-                                                  },
+                                              {
+                                                mode: "arrow-segment",
+                                                segmentIndex,
+                                              },
                                             )
                                           }
                                           onKeyDown={(event) => {
@@ -3998,33 +4246,27 @@ export function WireframeStudio() {
                                                 : event.key === "ArrowRight"
                                                   ? 1
                                                   : 0;
+                                            if (event.key.startsWith("Arrow")) {
+                                              event.preventDefault();
+                                              event.stopPropagation();
+                                            }
                                             if (!delta) return;
-                                            event.preventDefault();
-                                            event.stopPropagation();
                                             editArrowFromKeyboard(
                                               block,
-                                              synthetic
-                                                ? {
-                                                    mode: "endpoint",
-                                                    endpoint: syntheticEndpoint,
-                                                    dx:
-                                                      syntheticAxis === "x"
-                                                        ? delta
-                                                        : 0,
-                                                    dy:
-                                                      syntheticAxis === "y"
-                                                        ? delta
-                                                        : 0,
-                                                  }
-                                                : {
-                                                    mode: "segment",
-                                                    segmentIndex:
-                                                      storedSegmentIndex,
-                                                    delta,
-                                                  },
+                                              {
+                                                mode: "segment",
+                                                segmentIndex,
+                                                delta,
+                                              },
                                             );
                                           }}
-                                          aria-label={`Reroute arrow segment ${segmentIndex + 1}`}
+                                          aria-label={`Reroute ${
+                                            horizontal ? "horizontal" : "vertical"
+                                          } arrow segment ${segmentIndex + 1}, from cell ${
+                                            route[segmentIndex].x + 1
+                                          },${route[segmentIndex].y + 1} to cell ${
+                                            route[segmentIndex + 1].x + 1
+                                          },${route[segmentIndex + 1].y + 1}`}
                                         />
                                       );
                                     })}
@@ -4034,7 +4276,7 @@ export function WireframeStudio() {
                             );
                           })()}
                         </div>
-                      ) : block.tool === "pen" ? (
+                      ) : block.tool === "pen" && !block.unionCells?.length ? (
                         <div className="wf-pen-content" aria-label={block.label || "Pen path"}>
                           {(() => {
                             const polygon = (block.points ?? [])
@@ -4115,7 +4357,8 @@ export function WireframeStudio() {
                       {isSelected &&
                         selectedIds.length === 1 &&
                         block.kind !== "compound" &&
-                        block.tool !== "arrow" && (
+                        block.tool !== "arrow" &&
+                        !block.unionCells?.length && (
                         <>
                           <span className="wf-block__measure wf-block__measure--top">
                             {block.w}c
@@ -4212,7 +4455,9 @@ export function WireframeStudio() {
             <section className="wf-inspector-section">
               <h2>Identity</h2>
               <label className="wf-field">
-                <span>Label</span>
+                <span>
+                  {primaryBlock.tool === "arrow" ? "Label (optional)" : "Label"}
+                </span>
                 <input
                   type="text"
                   value={primaryBlock.label}
@@ -4255,6 +4500,7 @@ export function WireframeStudio() {
                       <button
                         type="button"
                         key={alignment}
+                        aria-label={`Align text ${alignment}`}
                         aria-pressed={(primaryBlock.textAlign ?? "center") === alignment}
                         onClick={() =>
                           updateSelectedBlocks(
@@ -4296,157 +4542,7 @@ export function WireframeStudio() {
                   </div>
                 </>
               )}
-              {primaryBlock.tool === "arrow" && (
-                <div className="wf-field-grid wf-field-grid--two">
-                  {(["arrowStartAnchor", "arrowEndAnchor"] as const).map(
-                    (anchorKey) => (
-                      <label className="wf-field" key={anchorKey}>
-                        <span>
-                          {anchorKey === "arrowStartAnchor" ? "Start anchor" : "End anchor"}
-                        </span>
-                        <select
-                          value={primaryBlock[anchorKey] ?? "center"}
-                          onChange={(event) =>
-                            updateSelectedBlocks(
-                              { [anchorKey]: event.target.value as TextAnchor },
-                              "Arrow anchor updated",
-                            )
-                          }
-                        >
-                          {TEXT_ANCHORS.map((anchor) => (
-                            <option value={anchor} key={anchor}>
-                              {anchor
-                                .split("-")
-                                .map((part) => part[0].toUpperCase() + part.slice(1))
-                                .join(" ")}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    ),
-                  )}
-                </div>
-              )}
-              {(primaryBlock.tool === "arrow" || primaryBlock.tool === "pen") &&
-                primaryBlock.points && (
-                  <div
-                    className="wf-point-editor"
-                    role="group"
-                    aria-label={
-                      primaryBlock.tool === "arrow"
-                        ? "Arrow waypoints"
-                        : "Pen vertices"
-                    }
-                  >
-                    <span className="wf-point-editor__label">
-                      {primaryBlock.tool === "arrow" ? "Waypoints" : "Vertices"}
-                    </span>
-                    {primaryBlock.points.map((point, pointIndex) => (
-                      <div className="wf-point-editor__row" key={pointIndex}>
-                        <span>{pointIndex + 1}</span>
-                        {(["x", "y"] as const).map((axis) => (
-                          <label className="wf-number-field" key={axis}>
-                            <span>{axis.toUpperCase()}</span>
-                            <input
-                              type="number"
-                              min="0"
-                              max={
-                                axis === "x"
-                                  ? primaryBlock.w -
-                                    (primaryBlock.pointSpace === "vertices" ? 0 : 1)
-                                  : primaryBlock.h -
-                                    (primaryBlock.pointSpace === "vertices" ? 0 : 1)
-                              }
-                              value={point[axis]}
-                              onChange={(event) => {
-                                const points = primaryBlock.points?.map(
-                                  (candidate, index) =>
-                                    index === pointIndex
-                                      ? {
-                                          ...candidate,
-                                          [axis]: clamp(
-                                            Math.round(Number(event.target.value)),
-                                            0,
-                                            axis === "x"
-                                              ? primaryBlock.w -
-                                                (primaryBlock.pointSpace === "vertices"
-                                                  ? 0
-                                                  : 1)
-                                              : primaryBlock.h -
-                                                (primaryBlock.pointSpace === "vertices"
-                                                  ? 0
-                                                  : 1),
-                                          ),
-                                        }
-                                      : candidate,
-                                );
-                                if (!points) return;
-                                updateSpecializedPoints(
-                                  points,
-                                  `${
-                                    primaryBlock.tool === "arrow"
-                                      ? "Waypoint"
-                                      : "Vertex"
-                                  } updated`,
-                                );
-                              }}
-                            />
-                          </label>
-                        ))}
-                        <button
-                          type="button"
-                          className="wf-icon-button wf-icon-button--small"
-                          disabled={
-                            primaryBlock.points!.length <=
-                            (primaryBlock.tool === "arrow" ? 2 : 3)
-                          }
-                          onClick={() =>
-                            updateSpecializedPoints(
-                              primaryBlock.points!.filter(
-                                (_, index) => index !== pointIndex,
-                              ),
-                              `${
-                                primaryBlock.tool === "arrow" ? "Waypoint" : "Vertex"
-                              } removed`,
-                            )
-                          }
-                          aria-label={`Remove point ${pointIndex + 1}`}
-                        >
-                          ×
-                        </button>
-                      </div>
-                    ))}
-                    <button
-                      type="button"
-                      disabled={primaryBlock.tool !== "arrow"}
-                      onClick={() => {
-                        const points = primaryBlock.points ?? [];
-                        const end = points[points.length - 1];
-                        const candidates: GridCell[] = [];
-                        for (let y = 0; y < primaryBlock.h; y += 1) {
-                          for (let x = 0; x < primaryBlock.w; x += 1) {
-                            candidates.push({ x, y });
-                          }
-                        }
-                        const next = candidates
-                          .map((candidate) => [
-                            ...points.slice(0, -1),
-                            candidate,
-                            end,
-                          ])
-                          .find((candidate) =>
-                            specializedPointsAreValid("arrow", candidate),
-                          );
-                        if (next) updateSpecializedPoints(next, "Waypoint added");
-                        else setNotice("No distinct waypoint fits this route");
-                      }}
-                    >
-                      {primaryBlock.tool === "arrow"
-                        ? "+ Add waypoint"
-                        : "Draw again to add vertices"}
-                    </button>
-                  </div>
-                )}
+              {primaryBlock.tool !== "arrow" && (
               <label className="wf-field">
                 <span>Style</span>
                 <select
@@ -4471,8 +4567,11 @@ export function WireframeStudio() {
                   {primaryBlock.kind === "compound" && <option value="compound">Union</option>}
                 </select>
               </label>
+              )}
             </section>
 
+            {primaryBlock.tool !== "arrow" &&
+            !primaryBlock.unionCells?.length && (
             <section className="wf-inspector-section">
               <h2>Position</h2>
               <div className="wf-field-grid wf-field-grid--four">
@@ -4500,33 +4599,86 @@ export function WireframeStudio() {
                 ))}
               </div>
             </section>
+            )}
 
             <section className="wf-inspector-section">
-              <h2>Appearance</h2>
-              <div className="wf-color-row" aria-label="Fill color">
+              <h2>{primaryBlock.tool === "arrow" ? "Connector" : "Appearance"}</h2>
+              <div
+                className="wf-color-row"
+                aria-label={
+                  primaryBlock.tool === "arrow" ? "Line color" : "Fill color"
+                }
+              >
                 {COLORS.map((color) => (
                   <button
                     key={color}
                     type="button"
                     className={primaryBlock.color === color ? "wf-swatch--active" : ""}
                     style={{ backgroundColor: color }}
-                    onClick={() => updateSelectedBlocks({ color }, "Fill updated")}
-                    aria-label={`Set fill to ${color}`}
+                    onClick={() =>
+                      updateSelectedBlocks(
+                        { color },
+                        primaryBlock.tool === "arrow"
+                          ? "Line color updated"
+                          : "Fill updated",
+                      )
+                    }
+                    aria-label={`Set ${primaryBlock.tool === "arrow" ? "line" : "fill"} to ${color}`}
                     aria-pressed={primaryBlock.color === color}
                   />
                 ))}
-                <label className="wf-color-custom" title="Custom fill">
+                <label
+                  className="wf-color-custom"
+                  title={
+                    primaryBlock.tool === "arrow"
+                      ? "Custom line color"
+                      : "Custom fill"
+                  }
+                >
                   <input
                     type="color"
                     value={primaryBlock.color}
                     onChange={(event) =>
-                      updateSelectedBlocks({ color: event.target.value }, "Fill updated")
+                      updateSelectedBlocks(
+                        { color: event.target.value },
+                        primaryBlock.tool === "arrow"
+                          ? "Line color updated"
+                          : "Fill updated",
+                      )
                     }
-                    aria-label="Custom fill color"
+                    aria-label={
+                      primaryBlock.tool === "arrow"
+                        ? "Custom line color"
+                        : "Custom fill color"
+                    }
                   />
                   +
                 </label>
               </div>
+              {primaryBlock.tool === "arrow" ? (
+                <label className="wf-number-field">
+                  <span>Stroke width</span>
+                  <input
+                    type="number"
+                    min="1"
+                    max="8"
+                    value={primaryBlock.borderWidth}
+                    onChange={(event) =>
+                      updateSelectedBlocks(
+                        {
+                          borderWidth: clamp(
+                            Number(event.target.value),
+                            1,
+                            8,
+                          ),
+                        },
+                        "Stroke width updated",
+                      )
+                    }
+                  />
+                </label>
+              ) : (
+              <>
               <label className="wf-range-field">
                 <span>Opacity</span>
                 <input
@@ -4599,10 +4751,13 @@ export function WireframeStudio() {
                 />
                 <output>{primaryBlock.radius}px</output>
               </label>
+              </>
+              )}
             </section>
 
             <section className="wf-inspector-section">
-              <h2>Structure</h2>
+              <h2>Actions</h2>
+              {primaryBlock.tool !== "arrow" && (
               <div className="wf-structure-note">
                 <span>{primaryBlock.parentId ? "Nested block" : "Top level"}</span>
                 <small>
@@ -4611,6 +4766,7 @@ export function WireframeStudio() {
                     : "Drag inside a larger block to nest"}
                 </small>
               </div>
+              )}
               <div className="wf-inspector-actions">
                 <button type="button" onClick={() => reorderSelected("back")}>
                   Send back
@@ -4682,31 +4838,32 @@ export function WireframeStudio() {
 
             <section className="wf-inspector-section">
               <h2>Grid</h2>
-              <div className="wf-field-grid wf-field-grid--two">
-                <label className="wf-number-field">
-                  <span>Columns</span>
-                  <input
-                    type="number"
-                    min="4"
-                    max="32"
-                    value={activeScreen.grid.columns}
-                    onChange={(event) =>
-                      updateGrid({ columns: clamp(Number(event.target.value), 4, 32) })
-                    }
-                  />
-                </label>
-                <label className="wf-number-field">
-                  <span>Rows</span>
-                  <input
-                    type="number"
-                    min="4"
-                    max="48"
-                    value={activeScreen.grid.rows}
-                    onChange={(event) =>
-                      updateGrid({ rows: clamp(Number(event.target.value), 4, 48) })
-                    }
-                  />
-                </label>
+              <label className="wf-range-field">
+                <span>Cell size</span>
+                <input
+                  type="range"
+                  min="24"
+                  max="64"
+                  step="2"
+                  value={activeScreen.grid.cellSize}
+                  onPointerDown={beginInspectorEdit}
+                  onPointerUp={() => finishInspectorEdit("Cell size updated")}
+                  onFocus={beginInspectorEdit}
+                  onBlur={() => finishInspectorEdit("Cell size updated")}
+                  onChange={(event) =>
+                    updateGrid(
+                      { cellSize: Number(event.target.value) },
+                      false,
+                    )
+                  }
+                />
+                <output>{activeScreen.grid.cellSize}px</output>
+              </label>
+              <div className="wf-structure-note">
+                <span>
+                  {activeScreen.grid.columns} columns × {activeScreen.grid.rows} rows
+                </span>
+                <small>The largest complete square-cell grid that fits this canvas</small>
               </div>
               <label className="wf-range-field">
                 <span>Cell gap</span>

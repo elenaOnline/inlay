@@ -187,14 +187,20 @@ export function squareGridMetrics(
   height: number,
   columns: number,
   rows: number,
+  cellSizeLimit = Number.POSITIVE_INFINITY,
 ): SquareGridMetrics {
   const artboardWidth = finitePositive(width, "width");
   const artboardHeight = finitePositive(height, "height");
   const safeColumns = positiveInteger(columns, "columns");
   const safeRows = positiveInteger(rows, "rows");
+  const safeCellSizeLimit =
+    cellSizeLimit === Number.POSITIVE_INFINITY
+      ? cellSizeLimit
+      : finitePositive(cellSizeLimit, "cellSizeLimit");
   const cellSize = Math.min(
     artboardWidth / safeColumns,
     artboardHeight / safeRows,
+    safeCellSizeLimit,
   );
   const gridWidth = cellSize * safeColumns;
   const gridHeight = cellSize * safeRows;
@@ -208,6 +214,22 @@ export function squareGridMetrics(
     gridHeight,
     offsetX: (artboardWidth - gridWidth) / 2,
     offsetY: (artboardHeight - gridHeight) / 2,
+  };
+}
+
+/** Returns the maximum whole square-cell grid that fits at a chosen cell size. */
+export function gridCountsForCellSize(
+  width: number,
+  height: number,
+  cellSize: number,
+): { columns: number; rows: number; cellSize: number } {
+  const artboardWidth = finitePositive(width, "width");
+  const artboardHeight = finitePositive(height, "height");
+  const safeCellSize = finitePositive(cellSize, "cellSize");
+  return {
+    columns: Math.max(1, Math.floor(artboardWidth / safeCellSize)),
+    rows: Math.max(1, Math.floor(artboardHeight / safeCellSize)),
+    cellSize: safeCellSize,
   };
 }
 
@@ -700,6 +722,156 @@ export function moveArrowSegment(
   assertMovableArrowPath(simplified);
   assertDistinctArrowEndpoints(simplified);
   return simplified;
+}
+
+/**
+ * FigJam-style path editing: interior segments move normally, while dragging
+ * the first or last segment creates a new leg and keeps both endpoints fixed.
+ */
+export function moveArrowSegmentWithBend(
+  inputPath: readonly HalfGridPoint[],
+  segmentIndex: number,
+  normalDelta2: number,
+): HalfGridPoint[] {
+  assertMovableArrowPath(inputPath);
+  integer(segmentIndex, "segmentIndex");
+  integer(normalDelta2, "normalDelta2");
+  if (segmentIndex < 0 || segmentIndex >= inputPath.length - 1) {
+    throw new RangeError("segmentIndex is outside the arrow path");
+  }
+  if (normalDelta2 === 0) return inputPath.map((point) => ({ ...point }));
+
+  const path = inputPath.map((point) => ({ ...point }));
+  const start = path[segmentIndex];
+  const end = path[segmentIndex + 1];
+  const horizontal = start.y2 === end.y2;
+
+  if (path.length === 2) {
+    const bent = horizontal
+      ? [
+          path[0],
+          { x2: path[0].x2, y2: path[0].y2 + normalDelta2 },
+          { x2: path[1].x2, y2: path[1].y2 + normalDelta2 },
+          path[1],
+        ]
+      : [
+          path[0],
+          { x2: path[0].x2 + normalDelta2, y2: path[0].y2 },
+          { x2: path[1].x2 + normalDelta2, y2: path[1].y2 },
+          path[1],
+        ];
+    assertMovableArrowPath(bent);
+    return bent;
+  }
+
+  if (segmentIndex === 0) {
+    const movedStart = horizontal
+      ? { x2: start.x2, y2: start.y2 + normalDelta2 }
+      : { x2: start.x2 + normalDelta2, y2: start.y2 };
+    const movedEnd = horizontal
+      ? { x2: end.x2, y2: end.y2 + normalDelta2 }
+      : { x2: end.x2 + normalDelta2, y2: end.y2 };
+    const bent = simplifyOrthogonalPath([
+      path[0],
+      movedStart,
+      movedEnd,
+      ...path.slice(2),
+    ]);
+    assertMovableArrowPath(bent);
+    assertDistinctArrowEndpoints(bent);
+    return bent;
+  }
+
+  if (segmentIndex === path.length - 2) {
+    const movedStart = horizontal
+      ? { x2: start.x2, y2: start.y2 + normalDelta2 }
+      : { x2: start.x2 + normalDelta2, y2: start.y2 };
+    const movedEnd = horizontal
+      ? { x2: end.x2, y2: end.y2 + normalDelta2 }
+      : { x2: end.x2 + normalDelta2, y2: end.y2 };
+    const bent = simplifyOrthogonalPath([
+      ...path.slice(0, -2),
+      movedStart,
+      movedEnd,
+      path[path.length - 1],
+    ]);
+    assertMovableArrowPath(bent);
+    assertDistinctArrowEndpoints(bent);
+    return bent;
+  }
+
+  return moveArrowSegment(path, segmentIndex, normalDelta2);
+}
+
+/** Adds an axis-aligned leg to a draft, inserting one elbow when necessary. */
+export function extendOrthogonalPath(
+  inputPath: readonly GridVertex[],
+  target: GridVertex,
+): GridVertex[] {
+  if (!inputPath.length) return [{ ...target }];
+  const path = inputPath.map((point) => ({ ...point }));
+  const last = path[path.length - 1];
+  if (last.x === target.x && last.y === target.y) return path;
+  if (last.x === target.x || last.y === target.y) {
+    return [...path, { ...target }];
+  }
+
+  const previous = path[path.length - 2];
+  const previousHorizontal = previous ? previous.y === last.y : undefined;
+  const elbow =
+    previousHorizontal === true
+      ? { x: last.x, y: target.y }
+      : previousHorizontal === false
+        ? { x: target.x, y: last.y }
+        : Math.abs(target.x - last.x) >= Math.abs(target.y - last.y)
+          ? { x: target.x, y: last.y }
+          : { x: last.x, y: target.y };
+  return [...path, elbow, { ...target }];
+}
+
+/** Converts a closed grid-line polygon into the square cells it occupies. */
+export function rasterizeOrthogonalPolygon(
+  inputVertices: readonly GridVertex[],
+): GridCell[] {
+  const validation = validatePolygon(inputVertices);
+  if (!validation.valid) {
+    throw new RangeError(`invalid polygon: ${validation.reason}`);
+  }
+  const vertices = validation.vertices;
+  if (
+    vertices.some((point, index) => {
+      const next = vertices[(index + 1) % vertices.length];
+      return point.x !== next.x && point.y !== next.y;
+    })
+  ) {
+    throw new RangeError("polygon edges must be orthogonal");
+  }
+
+  const minX = Math.min(...vertices.map((point) => point.x));
+  const minY = Math.min(...vertices.map((point) => point.y));
+  const maxX = Math.max(...vertices.map((point) => point.x));
+  const maxY = Math.max(...vertices.map((point) => point.y));
+  const cells: GridCell[] = [];
+  for (let y = minY; y < maxY; y += 1) {
+    for (let x = minX; x < maxX; x += 1) {
+      const sample = { x: x + 0.5, y: y + 0.5 };
+      let inside = false;
+      for (let index = 0, previous = vertices.length - 1; index < vertices.length; previous = index, index += 1) {
+        const a = vertices[index];
+        const b = vertices[previous];
+        if (
+          (a.y > sample.y) !== (b.y > sample.y) &&
+          sample.x <
+            ((b.x - a.x) * (sample.y - a.y)) / (b.y - a.y) + a.x
+        ) {
+          inside = !inside;
+        }
+      }
+      if (inside) cells.push({ x, y });
+    }
+  }
+  if (!cells.length) throw new RangeError("polygon does not occupy any cells");
+  return sortCells(cells);
 }
 
 function cross(a: GridPoint, b: GridPoint, c: GridPoint): number {

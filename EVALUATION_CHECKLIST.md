@@ -49,9 +49,11 @@ Seed a stress project containing three screens, 40+ objects, three nesting level
 
 ### Critical
 
-- [ ] Column/row changes visibly alter fidelity and retain valid, nonzero object geometry.
+- [ ] Cell-size changes visibly alter fidelity, generate the maximum complete
+  square-cell count, and retain valid, nonzero object geometry.
 - [ ] Grid-gap changes are visual only; model coordinates do not drift.
-- [ ] Artboard size changes aspect ratio without unrequested content reflow.
+- [ ] Artboard size changes aspect ratio and automatically regenerates the
+  complete row/column count without distorting cells.
 - [ ] Hide/show grid affects only the editor view and never hides authored objects or selection.
 
 ### Standard
@@ -110,11 +112,16 @@ Seed a stress project containing three screens, 40+ objects, three nesting level
 - [ ] Primary selection’s style/label behavior is explained and applied consistently.
 - [ ] Concave output selects, moves, recolors, persists, and exports correctly.
 
-### Polygon — Critical
+### Custom block / pen — Critical
 
-- [ ] Vertices snap to grid intersections; close, remove-last-point, cancel, and commit work.
-- [ ] Fewer than three non-collinear points and self-intersections cannot create a misleading block.
-- [ ] Valid polygons survive persistence and export with editable source geometry.
+- [ ] Clicks snap to grid intersections and preview only horizontal/vertical
+  segments; close, remove-last-point, cancel, and commit work.
+- [ ] Fewer than three non-collinear points and self-intersections cannot create
+  a misleading block.
+- [ ] A valid result is composed only of occupied square cells, uses normal
+  block styling, and survives persistence/export.
+- [ ] Every exposed side has a direct-manipulation handle that grows or trims
+  that run without producing disconnection or holes.
 
 ### Text — Critical
 
@@ -128,9 +135,13 @@ Seed a stress project containing three screens, 40+ objects, three nesting level
 
 ### Arrows — Critical
 
-- [ ] Start/end and optional waypoints snap to valid anchors and render the committed preview.
-- [ ] Attached endpoints follow moved blocks; free endpoints do not.
-- [ ] Deleting an attached block preserves the arrow as a valid free-anchored object.
+- [ ] Creation previews the actual orthogonal arrow, and the committed result
+  has no default label.
+- [ ] Endpoint handles move endpoints between cell centers.
+- [ ] Dragging any path handle keeps both endpoints in their original cells;
+  dragging a first/last segment adds a new leg.
+- [ ] Arrow selection has no rectangular bounding box and its inspector omits
+  inapplicable block controls.
 
 ### Styling — Critical
 
@@ -279,7 +290,8 @@ Complete this without reloading or opening developer tools:
 2. Draw a container, nested blocks, and an intentionally overlapping sibling.
 3. Resize and move the parent; detach and reparent a child.
 4. Add image, button, text, input, and slider styles with different colors/opacities.
-5. Create a concave union, a polygon, a Unicode label containing `<>&"'`, and an attached segmented arrow.
+5. Create a concave union, an orthogonal custom block, a Unicode label containing
+   `<>&"'`, and a segmented arrow with a newly inserted start/end bend.
 6. Duplicate the screen, rename it, alter fidelity and artboard ratio, then undo and redo.
 7. Navigate the active screen entirely by keyboard, edit numeric geometry, and cycle stacked selection.
 8. Hide the grid and verify the wireframe remains clear.

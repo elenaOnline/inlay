@@ -4,16 +4,20 @@ import test from "node:test";
 import {
   cellAnchorToHalfGrid,
   deriveUnionBoundaryRuns,
+  extendOrthogonalPath,
+  gridCountsForCellSize,
   insetRectGeometry,
   insetRectStyle,
   isOrthogonalPath,
   moveArrowEndpoint,
   moveArrowSegment,
+  moveArrowSegmentWithBend,
   normalizeCells,
   pixelToHalfGrid,
   reframePath,
   remapGridVertex,
   remapHalfGridPath,
+  rasterizeOrthogonalPolygon,
   resizeUnionBoundary,
   simplifyOrthogonalPath,
   simplifyPolygon,
@@ -32,6 +36,20 @@ test("squareGridMetrics always produces square cells and centers the grid", () =
   assert.equal(metrics.offsetY, 162);
   assert.equal(metrics.gridWidth / metrics.columns, metrics.cellSize);
   assert.equal(metrics.gridHeight / metrics.rows, metrics.cellSize);
+});
+
+test("cell-size grids generate the maximum complete square-cell count", () => {
+  assert.deepEqual(gridCountsForCellSize(390, 844, 48), {
+    columns: 8,
+    rows: 17,
+    cellSize: 48,
+  });
+  const metrics = squareGridMetrics(390, 844, 8, 17, 48);
+  assert.equal(metrics.cellSize, 48);
+  assert.equal(metrics.gridWidth, 384);
+  assert.equal(metrics.gridHeight, 816);
+  assert.equal(metrics.offsetX, 3);
+  assert.equal(metrics.offsetY, 14);
 });
 
 test("inset rectangle geometry keeps outlines inside occupied cells", () => {
@@ -230,6 +248,37 @@ test("arrow endpoint and segment movement preserves orthogonal routes", () => {
   assert.equal(isOrthogonalPath(movedSegment), true);
 });
 
+test("dragging an arrow end segment adds bends without moving endpoints", () => {
+  const straight = [
+    { x2: 1, y2: 1 },
+    { x2: 9, y2: 1 },
+  ];
+  const bent = moveArrowSegmentWithBend(straight, 0, 4);
+  assert.deepEqual(bent, [
+    { x2: 1, y2: 1 },
+    { x2: 1, y2: 5 },
+    { x2: 9, y2: 5 },
+    { x2: 9, y2: 1 },
+  ]);
+  assert.deepEqual(bent[0], straight[0]);
+  assert.deepEqual(bent[bent.length - 1], straight[1]);
+
+  const elbow = [
+    { x2: 1, y2: 1 },
+    { x2: 7, y2: 1 },
+    { x2: 7, y2: 9 },
+  ];
+  const rerouted = moveArrowSegmentWithBend(elbow, 0, 2);
+  assert.deepEqual(rerouted, [
+    { x2: 1, y2: 1 },
+    { x2: 1, y2: 3 },
+    { x2: 7, y2: 3 },
+    { x2: 7, y2: 9 },
+  ]);
+  assert.deepEqual(rerouted[0], elbow[0]);
+  assert.deepEqual(rerouted[rerouted.length - 1], elbow[2]);
+});
+
 test("orthogonal path simplification removes duplicates and collinear nodes", () => {
   assert.deepEqual(
     simplifyOrthogonalPath([
@@ -281,6 +330,37 @@ test("polygon helpers simplify valid outlines and reject crossing paths", () => 
   ]);
   assert.equal(crossing.valid, false);
   if (!crossing.valid) assert.equal(crossing.reason, "self-intersection");
+});
+
+test("pen drafts insert right-angle elbows and rasterize into square cells", () => {
+  const draft = extendOrthogonalPath(
+    [
+      { x: 1, y: 1 },
+      { x: 5, y: 1 },
+    ],
+    { x: 3, y: 4 },
+  );
+  assert.deepEqual(draft, [
+    { x: 1, y: 1 },
+    { x: 5, y: 1 },
+    { x: 5, y: 4 },
+    { x: 3, y: 4 },
+  ]);
+  const cells = rasterizeOrthogonalPolygon([
+    { x: 0, y: 0 },
+    { x: 3, y: 0 },
+    { x: 3, y: 1 },
+    { x: 1, y: 1 },
+    { x: 1, y: 3 },
+    { x: 0, y: 3 },
+  ]);
+  assert.deepEqual(cells, [
+    { x: 0, y: 0 },
+    { x: 1, y: 0 },
+    { x: 2, y: 0 },
+    { x: 0, y: 1 },
+    { x: 0, y: 2 },
+  ]);
 });
 
 test("grid fidelity remaps vertices and absolute half-cell arrow paths", () => {

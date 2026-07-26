@@ -30,7 +30,7 @@ Gridcraft is not a Figma replacement. It does not include freeform bezier drawin
 The useful object vocabulary stays intentionally small:
 
 - rectangular block,
-- union or polygon block,
+- union or orthogonal custom block,
 - text label,
 - arrow,
 - a short list of semantic placeholder styles.
@@ -47,7 +47,7 @@ A screen owns:
 
 - a unique stable ID and editable name,
 - artboard width and height,
-- grid columns, rows, and visual gap,
+- square-cell size, generated columns/rows, and visual gap,
 - ordered blocks, labels, and arrows,
 - per-screen background and block palette if supported.
 
@@ -57,16 +57,25 @@ Grid visibility and zoom are workspace view preferences, not exported screen con
 
 ### Grid
 
-“Fidelity” means the number of columns and rows. “Gap” is the visible spacing between cells; the interface may call it **Grid gap**, avoiding the ambiguous word “padding.” The screen’s exterior inset, if introduced later, is a separate **Screen margin** setting.
+“Fidelity” is controlled by **Cell size**. Columns and rows are derived as the
+maximum number of complete square cells that fit the artboard; users never
+manually reconcile two independent counts. “Gap” is the visible spacing
+between cells; the interface calls it **Cell gap**.
 
 - Blocks occupy integer cell ranges.
 - Coordinates are zero-based from the top-left: `x` increases right and `y` increases down.
-- Labels and arrow endpoints use a nine-point cell anchor: four corners, four side midpoints, and center.
+- Labels may use a nine-point cell anchor. Arrow endpoints remain at cell
+  centers so path editing cannot silently move them within or out of a cell.
 - Grid gap changes appearance only. It does not change an object’s logical coordinates.
-- Artboard size changes the designed aspect ratio and display scale; it does not reflow content.
-- Changing column or row counts proportionally remaps existing coordinates, rounds them to the nearest valid grid line, enforces a one-cell minimum, and is one undoable transaction. The user sees a preview before committing if any object will change.
+- Artboard size changes the designed aspect ratio and automatically adds or
+  removes complete rows and columns at the current cell size. Existing content
+  stays in its cells where possible and is clamped only when the artboard
+  becomes too small.
+- Changing cell size proportionally remaps existing coordinates, rounds them to
+  valid cells, enforces a one-cell minimum, and is one undoable transaction.
 
-Practical bounds for v1: 4–48 columns, 4–48 rows, 0–16 px gap, and 240–1920 px artboard dimensions. Inputs clamp or reject invalid values with a useful message.
+Practical bounds for v1: 24–64 px cells, up to 96 generated columns or rows,
+0–16 px gap, and 280–1920 px artboard dimensions.
 
 ### Block
 
@@ -79,7 +88,9 @@ A block is a grid-aligned region with:
 - z-order,
 - optional parent block.
 
-Rectangles are the default. Union and pen operations can create an orthogonal or polygonal region represented as occupied cells or snapped vertices.
+Rectangles are the default. Union and pen operations create orthogonal regions
+represented as occupied square cells. The renderer never stores a free-angle
+pen result.
 
 ## Resolved interaction rules
 
@@ -143,16 +154,21 @@ Union combines two or more selected blocks into one visual block.
 
 If v1 cannot faithfully represent holes, union must reject a selection that produces one; it must not export misleading geometry.
 
-### Polygon / pen
+### Custom block / pen
 
-The pen creates a closed block, not an open illustration:
+The pen creates a closed, orthogonal block, not an open illustration:
 
 - Click grid intersections to add vertices.
-- Pointer movement previews the next snapped segment.
+- Pointer movement previews the next horizontal/vertical segment. A diagonal
+  pointer move inserts a right-angle elbow.
 - Click the first point or press `Enter` to close; `Backspace` removes the latest point; `Escape` cancels.
 - At least three non-collinear points are required.
 - Self-intersecting polygons are rejected with the conflicting segment highlighted.
-- Polygon blocks participate in selection, color, opacity, z-order, nesting, persistence, and export. v1 resize may be limited to moving vertices rather than scaling a bounding box.
+- On close, the outline is rasterized into occupied square cells. The result
+  therefore has the same fill, stroke, opacity, corner, semantic style,
+  persistence, and export behavior as another block.
+- Every exposed side gets a path handle. Dragging one handle grows or trims
+  only that run while rejecting disconnected or holed results.
 
 ### Text labels
 
@@ -162,9 +178,16 @@ Text supports content, alignment, and three emphasis levels (caption, body, head
 
 ### Arrows
 
-Arrows explain flow and relationships. Start and end snap to nine-point cell anchors. A drag creates a straight arrow; clicking intermediate grid anchors creates an orthogonal or segmented route, completed with `Enter` or double-click. Endpoints can be reattached by dragging.
+Arrows explain flow and relationships. A drag previews and commits the actual
+rounded orthogonal connector; no rectangle stand-in appears. Start and end snap
+to cell centers and have dedicated endpoint handles.
 
-Arrows render above block fills but below selected-object chrome. They are siblings unless explicitly attached; moving a block does not move an arrow unless its endpoint is attached to that block. Attached endpoints retain their anchor as the block moves.
+Selected connectors expose one handle per path segment. Dragging an interior
+segment moves it along its normal. Dragging the first or last segment adds a new
+leg while keeping both endpoints in their original cells, matching FigJam’s
+connector model. The inspector exposes only an optional label, line color,
+stroke width, ordering, duplication, and deletion—never rectangle geometry,
+fill, opacity, corner, or semantic block controls.
 
 ### Block styling
 
@@ -250,7 +273,8 @@ Export is deterministic: identical screen state produces equivalent markup apart
 - Create, select, move, resize, duplicate, reorder, and delete grid-snapped blocks.
 - Nesting and overlap behavior described above.
 - Multiple screens: create, rename, duplicate, delete, switch.
-- Artboard size, grid rows/columns, grid gap, and hide/show grid.
+- Artboard size, cell-size fidelity, generated grid dimensions, grid gap, and
+  hide/show grid.
 - Text labels, arrows, polygon pen, color/opacity, semantic block styles, and union.
 - Undo/redo, keyboard basics, and visible active/save state.
 - Local autosave and deterministic standalone HTML export.
