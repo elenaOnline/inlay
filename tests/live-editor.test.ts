@@ -7,7 +7,6 @@ import {
   isStoredProject,
   normalizeProjectGrids,
   normalizeSpecializedPoints,
-  semanticSubtreeNestingAllowed,
 } from "../app/WireframeStudio";
 
 const grid = {
@@ -112,7 +111,7 @@ test("legacy dense grids migrate atomically without losing edge content", () => 
   assert.equal(isStoredProject(migrated), true);
 });
 
-test("a user-authored Flow arrow label survives current-schema reload", () => {
+test("a user-authored Flow label survives legacy arrow-width repair", () => {
   const current = {
     activeScreenId: "screen",
     screens: [
@@ -133,7 +132,7 @@ test("a user-authored Flow arrow label survives current-schema reload", () => {
             color: "#2e2c28",
             borderColor: "#2e2c28",
             opacity: 100,
-            borderWidth: 1,
+            borderWidth: 0,
             radius: 2,
             points: [
               { x: 0, y: 0 },
@@ -145,8 +144,10 @@ test("a user-authored Flow arrow label survives current-schema reload", () => {
       },
     ],
   };
+  assert.equal(isStoredProject(current), true);
   const normalized = normalizeProjectGrids(current);
   assert.equal(normalized.screens[0].blocks[0].label, "Flow");
+  assert.equal(normalized.screens[0].blocks[0].borderWidth, 1);
 });
 
 test("the live exporter preserves nested geometry, routed arrows, and escaped text", () => {
@@ -183,7 +184,7 @@ test("the live exporter preserves nested geometry, routed arrows, and escaped te
         color: "#9b5d5d",
         borderColor: "#20201d",
         opacity: 100,
-        borderWidth: 1,
+        borderWidth: 5,
         radius: 0,
         arrowStartAnchor: "top-left" as const,
         arrowEndAnchor: "bottom-right" as const,
@@ -205,6 +206,11 @@ test("the live exporter preserves nested geometry, routed arrows, and escaped te
     /<polyline points="12\.5,16\.666[^"]+ 87\.5,83\.333/,
   );
   assert.match(html, /--fill:#9b5d5d/);
+  assert.match(html, /--stroke-width:5px/);
+  assert.match(
+    html,
+    /\.block--arrow svg polyline\{stroke-width:var\(--stroke-width\)\}/,
+  );
   assert.match(html, /Pay &amp; finish/);
   assert.match(html, /Checkout &lt;flow&gt;/);
 });
@@ -283,7 +289,8 @@ test("block element choices export as native HTML instead of labeled sections", 
   };
 
   const html = buildScreenHtml(screen);
-  assert.match(html, /<section class="block block--block block--container"/);
+  assert.match(html, /<div class="block block--block block--plain"/);
+  assert.doesNotMatch(html, /element-tag/);
   assert.match(html, /<button type="button" class="block block--block block--button"/);
   assert.match(html, />Save changes<\/button>/);
   assert.match(html, /<input type="text" class="block block--block block--input"/);
@@ -305,12 +312,12 @@ test("block element choices export as native HTML instead of labeled sections", 
   );
 });
 
-test("semantic hierarchy guarantees one valid main landmark", () => {
+test("legacy layout choices collapse into the default nestable block", () => {
   const base = {
     x: 0,
     y: 0,
-    w: 4,
-    h: 4,
+    w: 8,
+    h: 8,
     tool: "block" as const,
     label: "",
     color: "#d9c6a5",
@@ -327,19 +334,25 @@ test("semantic hierarchy guarantees one valid main landmark", () => {
         name: "Landmarks",
         grid,
         blocks: [
-          { ...base, id: "nav", w: 8, h: 8, kind: "navigation" as const },
+          { ...base, id: "nav", kind: "navigation" as const },
           {
             ...base,
-            id: "first-main",
+            id: "section",
             parentId: "nav",
             x: 1,
             y: 1,
-            kind: "main" as const,
+            w: 6,
+            h: 6,
+            kind: "container" as const,
           },
           {
             ...base,
-            id: "second-main",
-            x: 8,
+            id: "main",
+            parentId: "section",
+            x: 2,
+            y: 2,
+            w: 4,
+            h: 4,
             kind: "main" as const,
           },
         ],
@@ -349,28 +362,18 @@ test("semantic hierarchy guarantees one valid main landmark", () => {
 
   assert.equal(isStoredProject(project), true);
   const normalized = normalizeProjectGrids(project);
-  const firstMain = normalized.screens[0].blocks.find(
-    (block) => block.id === "first-main",
+  assert.deepEqual(
+    normalized.screens[0].blocks.map((block) => block.kind),
+    ["plain", "plain", "plain"],
   );
-  const secondMain = normalized.screens[0].blocks.find(
-    (block) => block.id === "second-main",
-  );
-  assert.equal(firstMain?.kind, "main");
-  assert.equal(firstMain?.parentId, undefined);
-  assert.equal(secondMain?.kind, "plain");
-
+  assert.equal(normalized.screens[0].blocks[1].parentId, "nav");
+  assert.equal(normalized.screens[0].blocks[2].parentId, "section");
   const html = buildScreenHtml(project.screens[0]);
   assert.equal((html.match(/<main\b/g) ?? []).length, 1);
-  assert.doesNotMatch(html, /<nav[^>]*>\s*<main/);
-
-  const withoutAuthoredMain = buildScreenHtml({
-    ...project.screens[0],
-    blocks: [{ ...base, id: "only-div", kind: "plain" as const }],
-  });
-  assert.match(withoutAuthoredMain, /<main class="wireframe"/);
+  assert.doesNotMatch(html, /<(?:nav|section|article|header|aside|footer)\b/);
 });
 
-test("semantic transformations prefer the chosen main and inspect full ancestry", () => {
+test("changing the default block into a leaf releases its children", () => {
   const base = {
     x: 0,
     y: 0,
@@ -387,64 +390,22 @@ test("semantic transformations prefer the chosen main and inspect full ancestry"
   };
   const changed = applySemanticBlockKind(
     [
-      { ...base, id: "existing", kind: "main" as const },
-      { ...base, id: "chosen", x: 1, y: 1, w: 2, h: 2 },
-    ],
-    ["chosen"],
-    "chosen",
-    "main",
-  );
-  assert.equal(changed.find((block) => block.id === "existing")?.kind, "plain");
-  assert.equal(changed.find((block) => block.id === "chosen")?.kind, "main");
-
-  const project = {
-    activeScreenId: "screen",
-    screens: [
+      { ...base, id: "parent" },
       {
-        id: "screen",
-        name: "Ancestor rules",
-        grid,
-        blocks: [
-          { ...base, id: "header", w: 8, h: 8, kind: "header" as const },
-          {
-            ...base,
-            id: "wrapper",
-            parentId: "header",
-            x: 1,
-            y: 1,
-            w: 6,
-            h: 6,
-          },
-          {
-            ...base,
-            id: "footer",
-            parentId: "wrapper",
-            x: 2,
-            y: 2,
-            w: 4,
-            h: 4,
-            kind: "footer" as const,
-          },
-        ],
+        ...base,
+        id: "child",
+        parentId: "parent",
+        x: 1,
+        y: 1,
+        w: 2,
+        h: 2,
       },
     ],
-  };
-  assert.equal(isStoredProject(project), true);
-  const [header, wrapper] = project.screens[0].blocks;
-  assert.equal(
-    semanticSubtreeNestingAllowed(
-      header,
-      wrapper,
-      project.screens[0].blocks,
-    ),
-    false,
+    ["parent"],
+    "button",
   );
-  const normalized = normalizeProjectGrids(project);
-  assert.equal(
-    normalized.screens[0].blocks.find((block) => block.id === "footer")
-      ?.parentId,
-    undefined,
-  );
+  assert.equal(changed[0].kind, "button");
+  assert.equal(changed[1].parentId, undefined);
 });
 
 test("semantic leaf migration releases children to the top level", () => {

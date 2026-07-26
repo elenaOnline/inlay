@@ -62,6 +62,9 @@ test("ships finished product assets and rich export wiring", async () => {
   assert.match(component, /squareGridMetrics/);
   assert.match(component, /event\.ctrlKey/);
   assert.match(component, /wf-arrow-segment-handle/);
+  assert.match(component, /--arrow-stroke-width/);
+  assert.match(component, /Block \(default\)/);
+  assert.doesNotMatch(component, /label:\s*"Layout"/);
   assert.match(component, /onUnionEdgePointerDown/);
   assert.match(component, /click the first point to close/i);
   assert.doesNotMatch(packageJson, /react-loading-skeleton/);

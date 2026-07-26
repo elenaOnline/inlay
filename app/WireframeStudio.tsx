@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  createElement,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
@@ -216,19 +215,6 @@ const BLOCK_ELEMENT_GROUPS: Array<{
   options: Array<{ kind: BlockKind; label: string }>;
 }> = [
   {
-    label: "Layout",
-    options: [
-      { kind: "plain", label: "div" },
-      { kind: "container", label: "section" },
-      { kind: "card", label: "article" },
-      { kind: "header", label: "header" },
-      { kind: "navigation", label: "nav" },
-      { kind: "main", label: "main" },
-      { kind: "aside", label: "aside" },
-      { kind: "footer", label: "footer" },
-    ],
-  },
-  {
     label: "Content",
     options: [
       { kind: "heading", label: "h2 · heading" },
@@ -253,8 +239,7 @@ const BLOCK_ELEMENT_GROUPS: Array<{
     options: [{ kind: "divider", label: "hr · divider" }],
   },
 ];
-const CONTAINER_BLOCK_KINDS = new Set<BlockKind>([
-  "plain",
+const LEGACY_LAYOUT_KINDS = new Set<BlockKind>([
   "container",
   "card",
   "header",
@@ -334,7 +319,7 @@ const blockArea = (block: StudioBlock) => block.w * block.h;
 const isResizableBlock = (block: StudioBlock) =>
   block.tool === "text" || (block.tool === "block" && block.kind !== "compound");
 const blockCanContainChildren = (block: StudioBlock) =>
-  block.tool === "block" && CONTAINER_BLOCK_KINDS.has(block.kind);
+  block.tool === "block" && block.kind === "plain";
 
 function blockHtmlTag(kind: BlockKind) {
   const tags: Partial<Record<BlockKind, string>> = {
@@ -361,68 +346,17 @@ function blockHtmlTag(kind: BlockKind) {
   return tags[kind] ?? "div";
 }
 
-function semanticNestingAllowed(
-  parent: StudioBlock,
-  child: StudioBlock,
-  blocks: StudioBlock[] = [],
-) {
-  if (!blockCanContainChildren(parent)) return false;
-  if (child.kind === "main") return false;
-  if (child.kind === "header" || child.kind === "footer") {
-    const byId = new Map(blocks.map((block) => [block.id, block]));
-    let ancestor: StudioBlock | undefined = parent;
-    const visited = new Set<string>();
-    while (ancestor && !visited.has(ancestor.id)) {
-      if (ancestor.kind === "header" || ancestor.kind === "footer") {
-        return false;
-      }
-      visited.add(ancestor.id);
-      ancestor = ancestor.parentId ? byId.get(ancestor.parentId) : undefined;
-    }
-  }
-  return true;
-}
-
-export function semanticSubtreeNestingAllowed(
-  parent: StudioBlock,
-  root: StudioBlock,
-  blocks: StudioBlock[],
-) {
-  if (!semanticNestingAllowed(parent, root, blocks)) return false;
-  const subtreeIds = new Set<string>([root.id]);
-  let changed = true;
-  while (changed) {
-    changed = false;
-    blocks.forEach((block) => {
-      if (
-        block.parentId &&
-        subtreeIds.has(block.parentId) &&
-        !subtreeIds.has(block.id)
-      ) {
-        subtreeIds.add(block.id);
-        changed = true;
-      }
-    });
-  }
-  return blocks
-    .filter((block) => subtreeIds.has(block.id))
-    .every((block) => semanticNestingAllowed(parent, block, blocks));
-}
-
 function normalizeSemanticHierarchy(blocks: StudioBlock[]) {
-  let mainAssigned = false;
-  const uniqueKinds = blocks.map((block) => {
-    if (block.tool !== "block" || block.kind !== "main") return block;
-    if (!mainAssigned) {
-      mainAssigned = true;
-      return { ...block, parentId: undefined };
+  const canonicalKinds = blocks.map((block) => {
+    if (block.tool !== "block" || !LEGACY_LAYOUT_KINDS.has(block.kind)) {
+      return block;
     }
     return { ...block, kind: "plain" as const };
   });
-  const byId = new Map(uniqueKinds.map((block) => [block.id, block]));
-  return uniqueKinds.map((block) => {
+  const byId = new Map(canonicalKinds.map((block) => [block.id, block]));
+  return canonicalKinds.map((block) => {
     const parent = block.parentId ? byId.get(block.parentId) : undefined;
-    return parent && !semanticNestingAllowed(parent, block, uniqueKinds)
+    return parent && !blockCanContainChildren(parent)
       ? { ...block, parentId: undefined }
       : block;
   });
@@ -431,32 +365,18 @@ function normalizeSemanticHierarchy(blocks: StudioBlock[]) {
 export function applySemanticBlockKind(
   blocks: StudioBlock[],
   selectedIds: string[],
-  primaryId: string,
   kind: BlockKind,
 ) {
   const selected = new Set(selectedIds);
-  const changed = blocks.map((block) => {
-    if (
-      kind === "main" &&
-      block.tool === "block" &&
-      block.kind === "main" &&
-      block.id !== primaryId
-    ) {
-      return { ...block, kind: "plain" as const };
-    }
-    if (!selected.has(block.id) || block.tool !== "block") return block;
-    return {
-      ...block,
-      kind:
-        kind === "main" && block.id !== primaryId
-          ? ("plain" as const)
-          : kind,
-    };
-  });
+  const changed = blocks.map((block) =>
+    selected.has(block.id) && block.tool === "block"
+      ? { ...block, kind }
+      : block,
+  );
   const detachedLeaves = changed.map((block) =>
     block.parentId &&
     selected.has(block.parentId) &&
-    !CONTAINER_BLOCK_KINDS.has(kind)
+    kind !== "plain"
       ? { ...block, parentId: undefined }
       : block,
   );
@@ -837,6 +757,7 @@ export function normalizeProjectGrids(project: ProjectState): ProjectState {
             ...block,
             arrowStartAnchor: "center" as const,
             arrowEndAnchor: "center" as const,
+            borderWidth: clamp(block.borderWidth, 1, 8),
           };
         }
         if (
@@ -1096,6 +1017,12 @@ function exportSemanticBlock(
   const rawLabel = block.label || blockLabel(block);
   const label = escapeHtml(rawLabel);
   switch (block.kind) {
+    case "plain":
+      return `<div ${attributes} aria-label="${label}">${
+        block.label
+          ? `<span class="element-content">${escapeHtml(block.label)}</span>`
+          : ""
+      }${children}</div>`;
     case "button":
       return `<button type="button" ${attributes}>${label}</button>`;
     case "input":
@@ -1118,13 +1045,12 @@ function exportSemanticBlock(
       return `<p ${attributes}>${escapeHtml(block.label || "Paragraph text")}</p>`;
     case "divider":
       return `<hr ${attributes} aria-label="${label}">`;
-    default: {
-      const tag = blockHtmlTag(block.kind);
-      const content = block.label
-        ? `<span class="element-content">${escapeHtml(block.label)}</span>`
-        : "";
-      return `<${tag} ${attributes} aria-label="${label}"><span class="element-tag" aria-hidden="true">${tag}</span>${content}${children}</${tag}>`;
-    }
+    default:
+      return `<div ${attributes} aria-label="${label}">${
+        block.label
+          ? `<span class="element-content">${escapeHtml(block.label)}</span>`
+          : ""
+      }${children}</div>`;
   }
 }
 
@@ -1170,7 +1096,7 @@ function exportBlockMarkup(
     `--ink:${contrastSafeInk(block.color)}`,
     `--stroke:${safeCssColor(block.borderColor, "#2e2c28")}`,
     `--opacity:${clamp(block.opacity, 5, 100) / 100}`,
-    `--stroke-width:${clamp(block.borderWidth, 0, 8)}px`,
+    `--stroke-width:${clamp(block.borderWidth, block.tool === "arrow" ? 1 : 0, 8)}px`,
     `--radius:${clamp(block.radius, 0, 24)}px`,
     `z-index:${screen.blocks.indexOf(block) + 1}`,
     block.tool === "text" ? `align-items:${anchorStyle.alignItems}` : "",
@@ -1294,11 +1220,7 @@ export function buildScreenHtml(screen: StudioScreen): string {
   const markup = (childrenByParent.get(undefined) ?? [])
     .map((block) => exportBlockMarkup(block, exportScreen, childrenByParent))
     .join("\n");
-  const hasAuthoredMain = exportScreen.blocks.some(
-    (block) => block.tool === "block" && block.kind === "main",
-  );
-  const rootTag = hasAuthoredMain ? "div" : "main";
-  const css = `*{box-sizing:border-box}body{margin:0;padding:32px;background:#f4f0e7;color:#20201d;font-family:Arial,sans-serif;overflow:auto}.wireframe{position:relative;width:${screen.grid.width}px;height:${screen.grid.height}px;margin:auto;overflow:hidden;background:#fbf9f4;box-shadow:0 12px 40px #2f271c1a}.block{position:absolute;display:flex;align-items:center;justify-content:center;margin:0;border:var(--stroke-width) solid var(--stroke);border-radius:var(--radius);background:color-mix(in srgb,var(--fill) calc(var(--opacity)*100%),transparent);color:#20201d;font:600 12px/1.35 Arial,sans-serif}.block--text,.block--arrow{border-color:transparent;background:transparent;color:var(--ink)}.block-label,.element-content{position:relative;z-index:2;max-width:90%;overflow:hidden;text-overflow:ellipsis;white-space:inherit}.block--text .block-label{padding:2px 4px;border-radius:2px;background:#fbf9f4e6;overflow-wrap:anywhere}.element-tag{position:absolute;top:5px;left:6px;padding:2px 4px;border:1px solid color-mix(in srgb,var(--stroke) 35%,transparent);border-radius:2px;background:#fbf9f4d9;color:var(--ink);font:700 9px/1 Arial,sans-serif;letter-spacing:.03em}.block--button{appearance:none;cursor:pointer}.block--input,.block--textarea,.block--select{padding:8px;font:500 12px/1.35 Arial,sans-serif}.block--textarea{resize:none}.block--slider,.block--progress{padding:8px}.block--image{object-fit:contain;background:linear-gradient(33deg,transparent 49.5%,color-mix(in srgb,var(--stroke) 35%,transparent) 50%,transparent 50.5%),linear-gradient(-33deg,transparent 49.5%,color-mix(in srgb,var(--stroke) 35%,transparent) 50%,transparent 50.5%),color-mix(in srgb,var(--fill) calc(var(--opacity)*100%),transparent)}.block--video{background:#20201d}.block--heading,.block--paragraph{justify-content:flex-start;padding:8px;text-align:left}.block--heading{font-size:20px}.block--paragraph{font-weight:400}.block--divider{display:block;border:0;border-top:var(--stroke-width) solid var(--stroke);border-radius:0;background:transparent}.block svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;filter:drop-shadow(0 0 1.5px #fbf9f4) drop-shadow(0 0 1.5px #fbf9f4)}.block svg line,.block svg polyline,.block svg polygon{fill:none;stroke:var(--ink);stroke-width:2;vector-effect:non-scaling-stroke}.block--arrow svg polyline{stroke-width:calc(var(--stroke-width) + 1.5px)}.block svg marker path{fill:var(--ink);stroke:none}.union-cells{position:absolute;inset:0}.union-cells i{position:absolute;border-style:solid;border-color:var(--stroke);background:color-mix(in srgb,var(--fill) calc(var(--opacity)*100%),transparent)}.block--compound,.block--pen[data-grid-cells]{border:0;background:transparent}@media(max-width:640px){body{padding:12px}}`;
+  const css = `*{box-sizing:border-box}body{margin:0;padding:32px;background:#f4f0e7;color:#20201d;font-family:Arial,sans-serif;overflow:auto}.wireframe{position:relative;width:${screen.grid.width}px;height:${screen.grid.height}px;margin:auto;overflow:hidden;background:#fbf9f4;box-shadow:0 12px 40px #2f271c1a}.block{position:absolute;display:flex;align-items:center;justify-content:center;margin:0;border:var(--stroke-width) solid var(--stroke);border-radius:var(--radius);background:color-mix(in srgb,var(--fill) calc(var(--opacity)*100%),transparent);color:#20201d;font:600 12px/1.35 Arial,sans-serif}.block--text,.block--arrow{border-color:transparent;background:transparent;color:var(--ink)}.block-label,.element-content{position:relative;z-index:2;max-width:90%;overflow:hidden;text-overflow:ellipsis;white-space:inherit}.block--text .block-label{padding:2px 4px;border-radius:2px;background:#fbf9f4e6;overflow-wrap:anywhere}.block--button{appearance:none;cursor:pointer}.block--input,.block--textarea,.block--select{padding:8px;font:500 12px/1.35 Arial,sans-serif}.block--textarea{resize:none}.block--slider,.block--progress{padding:8px}.block--image{object-fit:contain;background:linear-gradient(33deg,transparent 49.5%,color-mix(in srgb,var(--stroke) 35%,transparent) 50%,transparent 50.5%),linear-gradient(-33deg,transparent 49.5%,color-mix(in srgb,var(--stroke) 35%,transparent) 50%,transparent 50.5%),color-mix(in srgb,var(--fill) calc(var(--opacity)*100%),transparent)}.block--video{background:#20201d}.block--heading,.block--paragraph{justify-content:flex-start;padding:8px;text-align:left}.block--heading{font-size:20px}.block--paragraph{font-weight:400}.block--divider{display:block;border:0;border-top:var(--stroke-width) solid var(--stroke);border-radius:0;background:transparent}.block svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;filter:drop-shadow(0 0 1.5px #fbf9f4) drop-shadow(0 0 1.5px #fbf9f4)}.block svg line,.block svg polyline,.block svg polygon{fill:none;stroke:var(--ink);stroke-width:2;vector-effect:non-scaling-stroke}.block--arrow svg polyline{stroke-width:var(--stroke-width)}.block svg marker path{fill:var(--ink);stroke:none}.union-cells{position:absolute;inset:0}.union-cells i{position:absolute;border-style:solid;border-color:var(--stroke);background:color-mix(in srgb,var(--fill) calc(var(--opacity)*100%),transparent)}.block--compound,.block--pen[data-grid-cells]{border:0;background:transparent}@media(max-width:640px){body{padding:12px}}`;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -1309,9 +1231,9 @@ export function buildScreenHtml(screen: StudioScreen): string {
   <style>${css}</style>
 </head>
 <body>
-  <${rootTag} class="wireframe" aria-label="${escapeHtml(screen.name)} wireframe" data-grid-columns="${screen.grid.columns}" data-grid-rows="${screen.grid.rows}" data-grid-cell-size="${screen.grid.cellSize}" data-screen-width="${screen.grid.width}" data-screen-height="${screen.grid.height}">
+  <main class="wireframe" aria-label="${escapeHtml(screen.name)} wireframe" data-grid-columns="${screen.grid.columns}" data-grid-rows="${screen.grid.rows}" data-grid-cell-size="${screen.grid.cellSize}" data-screen-width="${screen.grid.width}" data-screen-height="${screen.grid.height}">
 ${markup}
-  </${rootTag}>
+  </main>
 </body>
 </html>`;
 }
@@ -1352,7 +1274,7 @@ function createBlock(
     : blocks
         .filter(
           (candidate) =>
-            semanticNestingAllowed(candidate, provisional, blocks) &&
+            blockCanContainChildren(candidate) &&
             rectContains(candidate, provisional),
         )
         .sort((a, b) => blockArea(a) - blockArea(b))[0];
@@ -1365,7 +1287,7 @@ function blockLabel(block: StudioBlock) {
   if (block.tool === "arrow") return "Arrow";
   if (block.tool === "pen") return "Custom block";
   const names: Partial<Record<BlockKind, string>> = {
-    plain: "Div",
+    plain: "Block",
     container: "Section",
     card: "Article",
     header: "Header",
@@ -1393,6 +1315,14 @@ function SemanticBlockPreview({ block }: { block: StudioBlock }) {
   const label = block.label || blockLabel(block);
   const className = `wf-semantic-element wf-semantic-element--${block.kind}`;
   switch (block.kind) {
+    case "plain":
+      return (
+        <div className={className} aria-hidden="true">
+          {block.label ? (
+            <span className="wf-semantic-element__content">{block.label}</span>
+          ) : null}
+        </div>
+      );
     case "button":
       return (
         <button
@@ -1503,17 +1433,14 @@ function SemanticBlockPreview({ block }: { block: StudioBlock }) {
       );
     case "divider":
       return <hr className={className} aria-hidden="true" />;
-    default: {
-      const tag = blockHtmlTag(block.kind);
-      return createElement(
-        tag,
-        { className, "aria-hidden": true },
-        <span className="wf-semantic-element__tag">{tag}</span>,
-        block.label ? (
-          <span className="wf-semantic-element__content">{block.label}</span>
-        ) : null,
+    default:
+      return (
+        <div className={className} aria-hidden="true">
+          {block.label ? (
+            <span className="wf-semantic-element__content">{block.label}</span>
+          ) : null}
+        </div>
       );
-    }
   }
 }
 
@@ -2864,11 +2791,7 @@ export function WireframeStudio() {
                       (candidate) =>
                         !descendants.has(candidate.id) &&
                         !active.blockIds.includes(candidate.id) &&
-                        semanticSubtreeNestingAllowed(
-                          candidate,
-                          block,
-                          screen.blocks,
-                        ) &&
+                        blockCanContainChildren(candidate) &&
                         rectContains(candidate, block),
                     )
                     .sort((a, b) => blockArea(a) - blockArea(b))[0];
@@ -3567,20 +3490,16 @@ export function WireframeStudio() {
 
   const updateSelectedBlockKind = (kind: BlockKind) => {
     if (!selectedIds.length) return;
-    const mainId = kind === "main"
-      ? primaryBlock?.id ?? selectedIds[0]
-      : undefined;
     updateActiveScreen(
       (screen) => ({
         ...screen,
         blocks: applySemanticBlockKind(
           screen.blocks,
           selectedIds,
-          mainId ?? selectedIds[0],
           kind,
         ),
       }),
-      `Changed to ${blockHtmlTag(kind)}`,
+      `Changed to ${kind === "plain" ? "Block" : blockHtmlTag(kind)}`,
     );
   };
 
@@ -4359,6 +4278,7 @@ export function WireframeStudio() {
                     "--block-opacity": `${block.opacity / 100}`,
                     "--block-border": block.borderColor,
                     "--block-border-width": `${block.borderWidth}px`,
+                    "--arrow-stroke-width": `${clamp(block.borderWidth, 1, 8)}px`,
                     "--block-radius": `${block.radius}px`,
                     zIndex: paintOrder.get(block.id) ?? index + 1,
                     ...(block.tool === "text"
@@ -4851,7 +4771,9 @@ export function WireframeStudio() {
         <div className="wf-panel-heading">
           <span>
             {primaryBlock?.tool === "block" && primaryBlock.kind !== "compound"
-              ? "HTML element"
+              ? primaryBlock.kind === "plain"
+                ? "Block"
+                : "HTML element"
               : primaryBlock
                 ? "Block"
                 : "Canvas"}
@@ -4881,7 +4803,8 @@ export function WireframeStudio() {
                   {primaryBlock.tool === "arrow"
                     ? "Label (optional)"
                     : primaryBlock.tool === "block" &&
-                        primaryBlock.kind !== "compound"
+                        primaryBlock.kind !== "compound" &&
+                        primaryBlock.kind !== "plain"
                       ? "Content / accessible name"
                       : "Label"}
                 </span>
@@ -4972,13 +4895,14 @@ export function WireframeStudio() {
               {primaryBlock.tool === "block" &&
                 primaryBlock.kind !== "compound" && (
               <label className="wf-field">
-                <span>HTML element</span>
+                <span>Element</span>
                 <select
                   value={primaryBlock.kind}
                   onChange={(event) =>
                     updateSelectedBlockKind(event.target.value as BlockKind)
                   }
                 >
+                  <option value="plain">Block (default)</option>
                   {BLOCK_ELEMENT_GROUPS.map((group) => (
                     <optgroup label={group.label} key={group.label}>
                       {group.options.map((option) => (
@@ -4990,7 +4914,7 @@ export function WireframeStudio() {
                   ))}
                 </select>
                 <small>
-                  The selected block renders and exports as this native element.
+                  Choose a native element only when its behavior matters.
                 </small>
               </label>
               )}

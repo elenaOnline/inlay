@@ -119,7 +119,7 @@ Seed a stress project containing three screens, 40+ objects, three nesting level
 - [ ] Fewer than three non-collinear points and self-intersections cannot create
   a misleading block.
 - [ ] A valid result is composed only of occupied square cells, uses normal
-  native HTML element choice, and survives persistence/export.
+  block styling, and survives persistence/export.
 - [ ] Every exposed side has a direct-manipulation handle that grows or trims
   that run without producing disconnection or holes.
 
@@ -140,17 +140,21 @@ Seed a stress project containing three screens, 40+ objects, three nesting level
 - [ ] Endpoint handles move endpoints between cell centers.
 - [ ] Dragging any path handle keeps both endpoints in their original cells;
   dragging a first/last segment adds a new leg.
+- [ ] Stroke width changes the visible connector thickness immediately and
+  exports as the same numeric width.
 - [ ] Arrow selection has no rectangular bounding box and its inspector omits
   inapplicable block controls.
 
 ### Styling — Critical
 
-- [ ] Color, opacity, and semantic style apply to the selected block(s), persist, undo, and export.
+- [ ] Color, opacity, and native element choice apply to the selected block(s),
+  persist, undo, and export.
 - [ ] Placeholder styles remain unmistakably low fidelity and never depend on color alone.
 
 ### Styling — Standard
 
-- [ ] Every offered style has consistent iconography, an accessible name, and a useful empty state.
+- [ ] Every offered element has a recognizable preview, an accessible name,
+  and a useful empty state.
 - [ ] Opacity affects authored fill as specified without reducing handle/focus contrast.
 
 ## 6. Interaction coherence

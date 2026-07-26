@@ -192,11 +192,10 @@ fill, opacity, corner, or HTML element controls.
 
 ### HTML elements
 
-A rectangular block starts as a `div`. Its HTML element menu can turn it into a
-native layout, content, form, or media element:
+A rectangle starts as a neutral, nestable **Block**. Layout regions all use
+this same default because their canvas behavior is identical. The HTML element
+menu is reserved for choices that change visible behavior or exported content:
 
-- **Layout:** `div`, `section`, `article`, `header`, `nav`, `main`, `aside`, and
-  `footer`.
 - **Content:** `h2`, `p`, `img`, and `video`.
 - **Controls:** `button`, text `input`, `textarea`, `select`, range `input`, and
   `progress`.
@@ -205,10 +204,9 @@ native layout, content, form, or media element:
 The editor renders a recognizable low-fidelity version of the real element.
 Export uses that element directly rather than a labeled generic wrapper. The
 block label becomes visible content, placeholder text, or an accessible name as
-appropriate. Only layout elements can contain nested blocks; changing a
-container to a leaf element safely releases its children to the top level.
-An authored `main` is unique and top-level. If no block is `main`, the exported
-artboard itself supplies the document’s main landmark.
+appropriate. Only the default Block can contain nested blocks; changing it to a
+native leaf element safely releases its children to the top level. The exported
+artboard supplies the document’s `main` landmark.
 Custom pen shapes and unions remain geometric blocks rather than pretending to
 be non-rectangular form controls.
 

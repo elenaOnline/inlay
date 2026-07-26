@@ -978,19 +978,6 @@ button {
   pointer-events: none;
 }
 
-.wf-semantic-element__tag {
-  position: absolute;
-  top: 5px;
-  left: 6px;
-  padding: 2px 4px;
-  border: 1px solid color-mix(in srgb, var(--block-border) 35%, transparent);
-  border-radius: 2px;
-  background: rgb(251 249 244 / 86%);
-  color: var(--block-ink);
-  font: 700 8px / 1 var(--font-geist-mono), monospace;
-  letter-spacing: 0.03em;
-}
-
 .wf-semantic-element__content {
   max-width: calc(100% - 12px);
   overflow: hidden;
@@ -1236,7 +1223,7 @@ button {
 
 .wf-arrow-content__path {
   stroke: var(--block-ink);
-  stroke-width: calc(var(--block-border-width) + 1.5);
+  stroke-width: var(--arrow-stroke-width);
   filter:
     drop-shadow(0 0 1.5px var(--paper-bright))
     drop-shadow(0 0 1.5px var(--paper-bright));

@@ -8,8 +8,9 @@ complexity of a full design suite.
 
 - Draw, select, move, resize, overlap, nest, duplicate, reorder, and delete
   grid-aligned blocks.
-- Turn rectangular blocks into native HTML elements such as sections, headings,
-  images, buttons, inputs, selects, video, progress, and dividers.
+- Keep layout regions as one default nestable block, or turn them into native
+  elements such as headings, images, buttons, inputs, selects, video, progress,
+  and dividers when the element’s behavior matters.
 - Add anchored text, Figma-style routed arrows, and click-to-close orthogonal
   custom blocks.
 - Shift-select connected blocks, union them into concave compound shapes, and
