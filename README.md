@@ -8,8 +8,8 @@ complexity of a full design suite.
 
 - Draw, select, move, resize, overlap, nest, duplicate, reorder, and delete
   grid-aligned blocks.
-- Create semantic block styles including containers, images, buttons, inputs,
-  cards, navigation, video, and sliders.
+- Turn rectangular blocks into native HTML elements such as sections, headings,
+  images, buttons, inputs, selects, video, progress, and dividers.
 - Add anchored text, Figma-style routed arrows, and click-to-close orthogonal
   custom blocks.
 - Shift-select connected blocks, union them into concave compound shapes, and
@@ -20,8 +20,8 @@ complexity of a full design suite.
   stays square.
 - Work with pointer, touch, or keyboard controls.
 - Autosave validated project data in the browser.
-- Export any screen as standalone, exact-layout HTML with embedded CSS and
-  machine-readable grid metadata.
+- Export any screen as standalone, exact-layout HTML whose blocks are the
+  selected native elements, with embedded CSS and machine-readable grid metadata.
 
 ## Run locally
 

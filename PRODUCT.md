@@ -18,7 +18,8 @@ The supplied sketches correctly make the artboard the visual center of gravity. 
 
 - **The grid is a constraint, not decoration.** Every authored object resolves to grid coordinates or grid anchors.
 - **Fast roughing-out beats precision theater.** Creating, moving, resizing, duplicating, undoing, and comparing screens must be immediate.
-- **Low fidelity is intentional.** Styles communicate roles such as image, button, and input without pretending to be a component library.
+- **Low fidelity is intentional.** Native HTML elements communicate structure
+  and behavior without pretending to be a component library.
 - **State is visible and reversible.** Active tool, selection, save status, hidden grid state, and destructive transformations are never implicit.
 - **HTML is an interchange format.** Exported files are readable by a person, browser, or coding agent without Gridcraft.
 - **Progressive disclosure preserves calm.** Common actions stay close; uncommon properties live in a contextual panel or menu.
@@ -187,24 +188,29 @@ segment moves it along its normal. Dragging the first or last segment adds a new
 leg while keeping both endpoints in their original cells, matching FigJam’s
 connector model. The inspector exposes only an optional label, line color,
 stroke width, ordering, duplication, and deletion—never rectangle geometry,
-fill, opacity, corner, or semantic block controls.
+fill, opacity, corner, or HTML element controls.
 
-### Block styling
+### HTML elements
 
-Styles should read as low-fidelity conventions, not UI components:
+A rectangular block starts as a `div`. Its HTML element menu can turn it into a
+native layout, content, form, or media element:
 
-- **Plain / container** — neutral fill and outline,
-- **Image / media** — centered image glyph and optional diagonal treatment,
-- **Text region** — short skeleton lines,
-- **Button** — centered “Button” label,
-- **Input** — inset field line and optional placeholder,
-- **Card** — subtle inset header/content divisions,
-- **List** — repeated line-and-dot rows,
-- **Avatar** — centered circle,
-- **Divider** — single horizontal or vertical rule,
-- **Slider / progress** — track and thumb.
+- **Layout:** `div`, `section`, `article`, `header`, `nav`, `main`, `aside`, and
+  `footer`.
+- **Content:** `h2`, `p`, `img`, and `video`.
+- **Controls:** `button`, text `input`, `textarea`, `select`, range `input`, and
+  `progress`.
+- **Other:** `hr`.
 
-Style glyphs are decorative and use `aria-hidden`; the block’s accessible name states its style. Style is independent of color and opacity. Avoid adding an exhaustive widget catalog.
+The editor renders a recognizable low-fidelity version of the real element.
+Export uses that element directly rather than a labeled generic wrapper. The
+block label becomes visible content, placeholder text, or an accessible name as
+appropriate. Only layout elements can contain nested blocks; changing a
+container to a leaf element safely releases its children to the top level.
+An authored `main` is unique and top-level. If no block is `main`, the exported
+artboard itself supplies the document’s main landmark.
+Custom pen shapes and unions remain geometric blocks rather than pretending to
+be non-rectangular form controls.
 
 ### Screens and panels
 
@@ -275,7 +281,8 @@ Export is deterministic: identical screen state produces equivalent markup apart
 - Multiple screens: create, rename, duplicate, delete, switch.
 - Artboard size, cell-size fidelity, generated grid dimensions, grid gap, and
   hide/show grid.
-- Text labels, arrows, polygon pen, color/opacity, semantic block styles, and union.
+- Text labels, arrows, orthogonal pen blocks, color/opacity, native HTML block
+  elements, and union.
 - Undo/redo, keyboard basics, and visible active/save state.
 - Local autosave and deterministic standalone HTML export.
 - Responsive application shell, keyboard operability, clear focus, and baseline WCAG 2.1 AA.

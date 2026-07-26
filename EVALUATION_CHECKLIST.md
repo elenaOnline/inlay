@@ -119,7 +119,7 @@ Seed a stress project containing three screens, 40+ objects, three nesting level
 - [ ] Fewer than three non-collinear points and self-intersections cannot create
   a misleading block.
 - [ ] A valid result is composed only of occupied square cells, uses normal
-  block styling, and survives persistence/export.
+  native HTML element choice, and survives persistence/export.
 - [ ] Every exposed side has a direct-manipulation handle that grows or trims
   that run without producing disconnection or holes.
 
@@ -289,15 +289,18 @@ Complete this without reloading or opening developer tools:
 1. Start from fresh storage and create a desktop screen.
 2. Draw a container, nested blocks, and an intentionally overlapping sibling.
 3. Resize and move the parent; detach and reparent a child.
-4. Add image, button, text, input, and slider styles with different colors/opacities.
-5. Create a concave union, an orthogonal custom block, a Unicode label containing
+4. Turn blocks into `img`, `button`, text `input`, and range `input` elements
+   with different colors/opacities.
+5. Export HTML and confirm those blocks are the selected native tags rather
+   than generic sections with labels.
+6. Create a concave union, an orthogonal custom block, a Unicode label containing
    `<>&"'`, and a segmented arrow with a newly inserted start/end bend.
-6. Duplicate the screen, rename it, alter fidelity and artboard ratio, then undo and redo.
-7. Navigate the active screen entirely by keyboard, edit numeric geometry, and cycle stacked selection.
-8. Hide the grid and verify the wireframe remains clear.
-9. Refresh and compare every object, relationship, and setting.
-10. Export HTML, open it from disk with network disabled, inspect its structure, and compare its rendering.
-11. Repeat at 200% zoom and the narrow viewport.
-12. Simulate failed storage, make another edit, verify honest status, and export without losing work.
+7. Duplicate the screen, rename it, alter fidelity and artboard ratio, then undo and redo.
+8. Navigate the active screen entirely by keyboard, edit numeric geometry, and cycle stacked selection.
+9. Hide the grid and verify the wireframe remains clear.
+10. Refresh and compare every object, relationship, and setting.
+11. Export HTML, open it from disk with network disabled, inspect its structure, and compare its rendering.
+12. Repeat at 200% zoom and the narrow viewport.
+13. Simulate failed storage, make another edit, verify honest status, and export without losing work.
 
 A clean evaluation records environment, commit/state identifier, automated command results, screenshots for the major viewports, accessibility scan output, exported sample, and “0 Critical / 0 High” unresolved findings.
