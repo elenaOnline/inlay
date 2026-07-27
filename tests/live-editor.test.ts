@@ -3,10 +3,19 @@ import test from "node:test";
 
 import {
   applySemanticBlockKind,
+  blockIdsIntersectingRect,
   buildScreenHtml,
+  duplicateBlocksWithinBounds,
+  evaluateUnionReadiness,
+  gridCellFromPosition,
+  gridVertexFromPosition,
   isStoredProject,
+  nudgeBlocksWithinGrid,
   normalizeProjectGrids,
   normalizeSpecializedPoints,
+  resizeAnchorForBlock,
+  resizeBlockByDeltaWithinParent,
+  resizeBlockFromAnchorWithinParent,
 } from "../app/WireframeStudio";
 
 const grid = {
@@ -18,6 +27,213 @@ const grid = {
   height: 920,
   visible: true,
 };
+
+const block = (
+  id: string,
+  rect: { x: number; y: number; w: number; h: number },
+  parentId?: string,
+) => ({
+  id,
+  ...rect,
+  tool: "block" as const,
+  kind: "plain" as const,
+  label: "",
+  color: "#d9c6a5",
+  borderColor: "#20201d",
+  opacity: 28,
+  borderWidth: 1,
+  radius: 2,
+  parentId,
+});
+
+test("marquee selection includes every intersecting block without requiring containment", () => {
+  const blocks = [
+    block("inside", { x: 2, y: 2, w: 2, h: 2 }),
+    block("edge", { x: 4, y: 3, w: 2, h: 2 }),
+    block("outside", { x: 8, y: 8, w: 1, h: 1 }),
+  ];
+  assert.deepEqual(
+    blockIdsIntersectingRect(blocks, { x: 1, y: 1, w: 4, h: 3 }),
+    ["inside", "edge"],
+  );
+});
+
+test("union readiness reports exact geometry and hierarchy blockers", () => {
+  const screen = {
+    id: "screen",
+    name: "Union",
+    grid,
+    blocks: [
+      block("a", { x: 1, y: 1, w: 2, h: 2 }),
+      block("b", { x: 3, y: 1, w: 2, h: 2 }),
+      block("far", { x: 8, y: 8, w: 1, h: 1 }),
+      block("child", { x: 1, y: 1, w: 1, h: 1 }, "a"),
+    ],
+  };
+  assert.deepEqual(
+    evaluateUnionReadiness(screen, [screen.blocks[0], screen.blocks[1]]),
+    { allowed: false, reason: "Nested children must be removed first" },
+  );
+  const leafScreen = { ...screen, blocks: screen.blocks.slice(0, 3) };
+  assert.equal(
+    evaluateUnionReadiness(leafScreen, leafScreen.blocks.slice(0, 2)).allowed,
+    true,
+  );
+  assert.deepEqual(
+    evaluateUnionReadiness(leafScreen, [leafScreen.blocks[0], leafScreen.blocks[2]]),
+    { allowed: false, reason: "Blocks must touch or overlap" },
+  );
+});
+
+test("nested nudge detaches predictably and remains persistable", () => {
+  const screen = {
+    id: "screen",
+    name: "Nested",
+    grid,
+    blocks: [
+      block("parent", { x: 2, y: 2, w: 4, h: 4 }),
+      block("child", { x: 2, y: 3, w: 1, h: 1 }, "parent"),
+    ],
+  };
+  const nudged = nudgeBlocksWithinGrid(screen, ["child"], -1, 0);
+  const child = nudged.blocks.find((candidate) => candidate.id === "child");
+  assert.equal(child?.x, 1);
+  assert.equal(child?.parentId, undefined);
+  assert.equal(
+    isStoredProject({ activeScreenId: nudged.id, screens: [nudged] }),
+    true,
+  );
+});
+
+test("nested keyboard resize clamps to the parent and remains persistable", () => {
+  const screen = {
+    id: "screen",
+    name: "Nested",
+    grid,
+    blocks: [
+      block("parent", { x: 2, y: 2, w: 4, h: 4 }),
+      block("child", { x: 4, y: 4, w: 1, h: 1 }, "parent"),
+    ],
+  };
+  const resized = resizeBlockByDeltaWithinParent(
+    screen,
+    "child",
+    20,
+    20,
+  );
+  const child = resized.blocks.find((candidate) => candidate.id === "child");
+  assert.deepEqual(
+    child && { x: child.x, y: child.y, w: child.w, h: child.h },
+    { x: 4, y: 4, w: 2, h: 2 },
+  );
+  assert.equal(
+    isStoredProject({ activeScreenId: resized.id, screens: [resized] }),
+    true,
+  );
+});
+
+test("nested pointer resize clamps every dragged edge to the parent", () => {
+  const screen = {
+    id: "screen",
+    name: "Nested",
+    grid,
+    blocks: [
+      block("parent", { x: 2, y: 2, w: 4, h: 4 }),
+      block("child", { x: 3, y: 3, w: 1, h: 1 }, "parent"),
+    ],
+  };
+  const resized = resizeBlockFromAnchorWithinParent(
+    screen,
+    "child",
+    { x: 3, y: 3, w: 1, h: 1 },
+    "se",
+    20,
+    20,
+  );
+  const child = resized.blocks.find((candidate) => candidate.id === "child");
+  assert.deepEqual(
+    child && { x: child.x, y: child.y, w: child.w, h: child.h },
+    { x: 3, y: 3, w: 3, h: 3 },
+  );
+  assert.equal(
+    isStoredProject({ activeScreenId: resized.id, screens: [resized] }),
+    true,
+  );
+  const resizedNorthWest = resizeBlockFromAnchorWithinParent(
+    screen,
+    "child",
+    { x: 3, y: 3, w: 1, h: 1 },
+    "nw",
+    -20,
+    -20,
+  );
+  const northWestChild = resizedNorthWest.blocks.find(
+    (candidate) => candidate.id === "child",
+  );
+  assert.deepEqual(
+    northWestChild && {
+      x: northWestChild.x,
+      y: northWestChild.y,
+      w: northWestChild.w,
+      h: northWestChild.h,
+    },
+    { x: 2, y: 2, w: 2, h: 2 },
+  );
+  assert.equal(
+    isStoredProject({
+      activeScreenId: resizedNorthWest.id,
+      screens: [resizedNorthWest],
+    }),
+    true,
+  );
+});
+
+test("nested duplication uses a shared valid offset inside its parent", () => {
+  const screen = {
+    id: "screen",
+    name: "Nested",
+    grid,
+    blocks: [
+      block("parent", { x: 2, y: 2, w: 4, h: 4 }),
+      block("child", { x: 5, y: 5, w: 1, h: 1 }, "parent"),
+    ],
+  };
+  let copyNumber = 0;
+  const duplicated = duplicateBlocksWithinBounds(
+    screen,
+    ["child"],
+    () => `copy-${copyNumber += 1}`,
+  );
+  const copy = duplicated.screen.blocks.find(
+    (candidate) => candidate.id === duplicated.copiedIds[0],
+  );
+  assert.deepEqual(
+    copy && { x: copy.x, y: copy.y, parentId: copy.parentId },
+    { x: 4, y: 4, parentId: "parent" },
+  );
+  assert.equal(
+    isStoredProject({
+      activeScreenId: duplicated.screen.id,
+      screens: [duplicated.screen],
+    }),
+    true,
+  );
+});
+
+test("active drag snapping clamps cells while resize anchors retain outer vertices", () => {
+  assert.deepEqual(
+    gridCellFromPosition({ x: -3.5, y: 99 }, 12, 12),
+    { x: 0, y: 11 },
+  );
+  assert.deepEqual(
+    gridVertexFromPosition({ x: 12.4, y: 12.4 }, 12, 12),
+    { x: 12, y: 12 },
+  );
+  assert.deepEqual(
+    resizeAnchorForBlock({ x: 9, y: 8, w: 3, h: 4 }, "se"),
+    { x: 12, y: 12 },
+  );
+});
 
 test("the live persistence validator rejects malformed specialized geometry", () => {
   const malformed = {

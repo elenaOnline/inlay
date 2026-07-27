@@ -6,8 +6,8 @@ complexity of a full design suite.
 
 ## What it does
 
-- Draw, select, move, resize, overlap, nest, duplicate, reorder, and delete
-  grid-aligned blocks.
+- Draw, marquee-select, move, resize, overlap, nest, duplicate, reorder, and
+  delete grid-aligned blocks without disturbing authored layer order.
 - Keep layout regions as one default nestable block, or turn them into native
   elements such as headings, images, buttons, inputs, selects, video, progress,
   and dividers when the element’s behavior matters.
@@ -15,11 +15,14 @@ complexity of a full design suite.
   custom blocks.
 - Shift-select connected blocks, union them into concave compound shapes, and
   reshape each exposed union edge independently.
-- Manage multiple screens that share the current grid settings.
+- Manage, inline-rename, and duplicate multiple screens that share the current
+  grid settings.
 - Adjust cell size, cell gap, grid visibility, canvas size, and focal zoom. The
   maximum complete row/column count is generated automatically and every cell
   stays square.
 - Work with pointer, touch, or keyboard controls.
+- Keep canvas and selection settings one click apart, with contextual tool
+  guidance, fitted screen changes, and focused multi-selection actions.
 - Autosave validated project data in the browser.
 - Export any screen as standalone, exact-layout HTML whose blocks are the
   selected native elements, with embedded CSS and machine-readable grid metadata.

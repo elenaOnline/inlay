@@ -216,7 +216,10 @@ The canvas settings / screens panel and bottom tool tray can collapse. On smalle
 
 The screen list supports activate, rename, create, duplicate, and delete. Deleting the only screen is disallowed; deleting another screen is undoable and activates the nearest remaining screen. A dirty document saves before switching screens.
 
-The contextual inspector appears only when selection makes it useful. It hosts coordinates, dimensions, style, color, opacity, and z-order; it does not duplicate the primary tools.
+The inspector keeps Canvas and Selection views one click apart. Selecting one
+object opens its content, geometry, and appearance controls; selecting several
+opens a purpose-built multi-selection summary and only shared actions. Canvas
+size and grid controls remain available without clearing selection.
 
 ### Undo, redo, and save
 
