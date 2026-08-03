@@ -23,7 +23,7 @@ async function render() {
   );
 }
 
-test("server-renders the Gridcraft editor and product metadata", async () => {
+test("server-renders the Inlay editor and product metadata", async () => {
   const response = await render();
   assert.equal(response.status, 200);
   assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
@@ -31,7 +31,7 @@ test("server-renders the Gridcraft editor and product metadata", async () => {
   const html = await response.text();
   assert.match(
     html,
-    /<title>Gridcraft — Spatial wireframing, kept simple<\/title>/i,
+    /<title>Inlay — Spatial wireframing, kept simple<\/title>/i,
   );
   assert.match(html, /data-testid="wireframe-studio"/);
   assert.match(html, /aria-label="Drawing tools"/);
@@ -52,7 +52,9 @@ test("ships finished product assets and rich export wiring", async () => {
   ]);
 
   assert.match(page, /<WireframeStudio \/>/);
-  assert.match(layout, /Gridcraft/);
+  assert.match(layout, /Inlay/);
+  assert.match(component, /inlay-studio-project-v1/);
+  assert.match(component, /gridcraft-studio-project-v1/);
   assert.match(component, /buildScreenHtml\(activeScreen\)/);
   assert.match(component, /data-grid-columns/);
   assert.match(component, /data-grid-points/);

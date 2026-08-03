@@ -1,5 +1,5 @@
 /**
- * Framework-independent geometry primitives for Gridcraft.
+ * Framework-independent geometry primitives for Inlay.
  *
  * Coordinates are immutable and grid-relative. Rectangle and union geometry
  * uses whole cells, polygon vertices use grid-line points, and arrows use

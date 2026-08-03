@@ -1,8 +1,8 @@
-# Product definition: Gridcraft
+# Product definition: Inlay
 
 ## The product in one sentence
 
-Gridcraft is a focused, browser-based wireframing instrument for composing screens from grid-snapped blocks, annotating them just enough to communicate intent, and exporting a clean, inspectable HTML representation.
+Inlay is a focused, browser-based wireframing instrument for composing screens from grid-snapped blocks, annotating them just enough to communicate intent, and exporting a clean, inspectable HTML representation.
 
 It is for a designer, product thinker, or agent collaborator who needs to answer “what goes where?” before visual design or production code. The core loop is:
 
@@ -21,12 +21,12 @@ The supplied sketches correctly make the artboard the visual center of gravity. 
 - **Low fidelity is intentional.** Native HTML elements communicate structure
   and behavior without pretending to be a component library.
 - **State is visible and reversible.** Active tool, selection, save status, hidden grid state, and destructive transformations are never implicit.
-- **HTML is an interchange format.** Exported files are readable by a person, browser, or coding agent without Gridcraft.
+- **HTML is an interchange format.** Exported files are readable by a person, browser, or coding agent without Inlay.
 - **Progressive disclosure preserves calm.** Common actions stay close; uncommon properties live in a contextual panel or menu.
 
 ## Scope boundary
 
-Gridcraft is not a Figma replacement. It does not include freeform bezier drawing, production typography, reusable component systems, multiplayer editing, comments, developer inspection, prototyping transitions, plugins, or pixel-level visual design.
+Inlay is not a Figma replacement. It does not include freeform bezier drawing, production typography, reusable component systems, multiplayer editing, comments, developer inspection, prototyping transitions, plugins, or pixel-level visual design.
 
 The useful object vocabulary stays intentionally small:
 
@@ -267,7 +267,7 @@ Export operates on the active screen and downloads one standalone UTF-8 `.html` 
 
 The rendered screen preserves the designed aspect ratio and scales down to its container. Geometry should be expressed as percentages or CSS custom properties derived from integer grid coordinates, while the original integer coordinates remain inspectable in `data-grid-x`, `data-grid-y`, `data-grid-width`, and `data-grid-height`.
 
-Rectangle geometry should remain readable without Gridcraft. Polygon/union rendering may use inline SVG or `clip-path`, but must also include source vertices/cells in data attributes. Nested children may use coordinates relative to their parent for rendering; their screen-relative integer coordinates must still be exported.
+Rectangle geometry should remain readable without Inlay. Polygon/union rendering may use inline SVG or `clip-path`, but must also include source vertices/cells in data attributes. Nested children may use coordinates relative to their parent for rendering; their screen-relative integer coordinates must still be exported.
 
 The grid is omitted by default because the file communicates layout. An **Include grid** export option may add a non-interactive background and metadata comment. Hidden/showing grid in the editor does not alter the export default.
 
@@ -291,7 +291,7 @@ Export is deterministic: identical screen state produces equivalent markup apart
 ### P1 — strong fast follows
 
 - Zoom-to-fit, controlled zoom, hand-pan, mini-map for very large grids.
-- Import of Gridcraft-generated HTML and a native JSON project backup.
+- Import of Inlay-generated HTML and a native JSON project backup.
 - Copy/paste across screens and multi-object align/distribute.
 - Optional structure/layers disclosure for dense or deeply nested screens.
 - Named palettes and reusable screen presets.

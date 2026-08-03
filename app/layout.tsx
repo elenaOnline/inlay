@@ -23,7 +23,7 @@ export async function generateMetadata(): Promise<Metadata> {
     requestHeaders.get("x-forwarded-proto") ??
     (host.startsWith("localhost") ? "http" : "https");
   const origin = `${protocol}://${host}`;
-  const title = "Gridcraft — Spatial wireframing, kept simple";
+  const title = "Inlay — Spatial wireframing, kept simple";
   const description =
     "A grid-first studio for shaping screens, flows, and handoff-ready HTML.";
 
@@ -44,7 +44,7 @@ export async function generateMetadata(): Promise<Metadata> {
           url: `${origin}/og.png`,
           width: 1732,
           height: 909,
-          alt: "Gridcraft’s paper-and-ink grid editor with a selected wireframe block.",
+          alt: "Inlay’s paper-and-ink grid editor with a selected wireframe block.",
         },
       ],
     },

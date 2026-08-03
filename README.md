@@ -1,6 +1,6 @@
-# Gridcraft
+# Inlay
 
-Gridcraft is a compact, grid-first wireframing studio for sketching application
+Inlay is a compact, grid-first wireframing studio for sketching application
 and website layouts. It favors a small set of composable spatial tools over the
 complexity of a full design suite.
 
@@ -60,5 +60,5 @@ model-operation suite.
 - `app/lib/geometry.ts` contains the square-grid, union, connector, and polygon
   geometry primitives.
 
-Gridcraft intentionally stores projects locally and exports static HTML. It
+Inlay intentionally stores projects locally and exports static HTML. It
 does not require an account, database, or analytics service.

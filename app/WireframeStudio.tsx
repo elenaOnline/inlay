@@ -184,7 +184,8 @@ type PenDraft = {
   hover?: GridCell;
 };
 
-const STORAGE_KEY = "gridcraft-studio-project-v1";
+const STORAGE_KEY = "inlay-studio-project-v1";
+const LEGACY_STORAGE_KEY = "gridcraft-studio-project-v1";
 const DEFAULT_GRID: GridSettings = {
   columns: 15,
   rows: 17,
@@ -1605,8 +1606,8 @@ export function buildScreenHtml(screen: StudioScreen): string {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${escapeHtml(screen.name)} · Gridcraft wireframe</title>
-  <meta name="generator" content="Gridcraft">
+  <title>${escapeHtml(screen.name)} · Inlay wireframe</title>
+  <meta name="generator" content="Inlay">
   <style>${css}</style>
 </head>
 <body>
@@ -2121,7 +2122,9 @@ export function WireframeStudio() {
   useEffect(() => {
     queueMicrotask(() => {
       try {
-        const saved = window.localStorage.getItem(STORAGE_KEY);
+        const saved =
+          window.localStorage.getItem(STORAGE_KEY) ??
+          window.localStorage.getItem(LEGACY_STORAGE_KEY);
         if (saved) {
           const parsed: unknown = JSON.parse(saved);
           if (isStoredProject(parsed)) {
@@ -4427,9 +4430,9 @@ export function WireframeStudio() {
       data-testid="wireframe-studio"
     >
       <header className="wf-topbar">
-        <div className="wf-brand" aria-label="Gridcraft home">
+        <div className="wf-brand" aria-label="Inlay home">
           <span className="wf-brand__mark" aria-hidden="true">✣</span>
-          <span className="wf-brand__name">Gridcraft</span>
+          <span className="wf-brand__name">Inlay</span>
           <span className="wf-brand__edition">Studio</span>
         </div>
         <div className="wf-document-title">
