@@ -1721,6 +1721,26 @@ button {
   text-transform: uppercase;
 }
 
+.wf-section-heading-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.wf-section-heading-row h2 {
+  margin: 0;
+}
+
+.wf-section-heading-row > span {
+  color: var(--ink-faint);
+  font-family: var(--font-geist-mono), monospace;
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
 .wf-field {
   display: grid;
   gap: 7px;
@@ -1737,6 +1757,7 @@ button {
 
 .wf-field input,
 .wf-field select,
+.wf-field textarea,
 .wf-number-field input {
   width: 100%;
   height: 38px;
@@ -1752,6 +1773,7 @@ button {
 
 .wf-field input:focus,
 .wf-field select:focus,
+.wf-field textarea:focus,
 .wf-number-field input:focus {
   border-color: var(--selection);
   box-shadow: 0 0 0 3px var(--selection-wash);
@@ -1765,6 +1787,28 @@ button {
 
 .wf-field select {
   padding: 0 7px;
+}
+
+.wf-field textarea {
+  min-height: 92px;
+  padding: 9px 10px;
+  resize: vertical;
+  line-height: 1.45;
+}
+
+.wf-field-support {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--ink-faint);
+  font-size: 9px;
+  line-height: 1.4;
+}
+
+.wf-field-support > span:last-child {
+  flex: 0 0 auto;
+  font-family: var(--font-geist-mono), monospace;
 }
 
 .wf-field-grid {
@@ -2005,6 +2049,19 @@ button {
   border-color: var(--accent);
   background: var(--accent-wash);
   color: var(--accent-deep);
+}
+
+.wf-wide-action--handoff {
+  margin-top: 0;
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper-bright);
+}
+
+.wf-wide-action--handoff:hover:not(:disabled) {
+  border-color: var(--accent-deep);
+  background: var(--accent);
+  color: var(--paper-bright);
 }
 
 .wf-wide-action:disabled {
@@ -2358,6 +2415,7 @@ button {
   .wf-add-screen,
   .wf-field input,
   .wf-field select,
+  .wf-field textarea,
   .wf-number-field input,
   .wf-range-field input,
   .wf-point-editor button {

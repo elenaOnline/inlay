@@ -35,8 +35,10 @@ test("server-renders the Inlay editor and product metadata", async () => {
   );
   assert.match(html, /data-testid="wireframe-studio"/);
   assert.match(html, /aria-label="Drawing tools"/);
-  assert.match(html, /Export HTML/);
-  assert.match(html, /Grid-first by design/);
+  assert.match(html, /Export handoff/);
+  assert.match(html, /Screen intent/);
+  assert.match(html, /Copy agent note/);
+  assert.match(html, /Sketch the structure/);
   assert.match(html, /property="og:image"/);
   assert.match(html, /\/og\.png/);
   assert.doesNotMatch(html, /codex-preview|Your site is taking shape|SkeletonPreview/);
@@ -56,6 +58,9 @@ test("ships finished product assets and rich export wiring", async () => {
   assert.match(component, /inlay-studio-project-v1/);
   assert.match(component, /gridcraft-studio-project-v1/);
   assert.match(component, /buildScreenHtml\(activeScreen\)/);
+  assert.match(component, /buildAgentHandoffNote\(activeScreen\)/);
+  assert.match(component, /data-screen-intent/);
+  assert.match(component, /inlay:handoff/);
   assert.match(component, /data-grid-columns/);
   assert.match(component, /data-grid-points/);
   assert.match(component, /data-grid-cells/);

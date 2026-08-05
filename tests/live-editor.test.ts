@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   applySemanticBlockKind,
   blockIdsIntersectingRect,
+  buildAgentHandoffNote,
   buildScreenHtml,
   duplicateBlocksWithinBounds,
   evaluateUnionReadiness,
@@ -462,6 +463,54 @@ test("the live exporter uses square-cell pixel geometry with inset outlines", ()
     /left:66px;top:136px;width:193px;height:128px/,
   );
   assert.match(html, /width:780px;height:920px/);
+});
+
+test("screen intent produces an agent-ready handoff without making wireframe styling authoritative", () => {
+  const screen = {
+    id: "handoff",
+    name: "Checkout review",
+    intent: 'Let a customer verify the order & place it without leaving the page.',
+    grid,
+    blocks: [block("summary", { x: 1, y: 1, w: 8, h: 5 })],
+  };
+
+  const html = buildScreenHtml(screen);
+  assert.match(
+    html,
+    /meta name="description" content="Let a customer verify the order &amp; place it without leaving the page\."/,
+  );
+  assert.match(html, /meta name="inlay:handoff"/);
+  assert.match(
+    html,
+    /data-screen-intent="Let a customer verify the order &amp; place it without leaving the page\."/,
+  );
+  const note = buildAgentHandoffNote(screen);
+  assert.match(note, /attached checkout-review\.html/);
+  assert.match(note, /Screen intent: Let a customer verify/);
+  assert.match(note, /hierarchy, element roles, ordering, and relative geometry/);
+  assert.match(note, /styling is illustrative, not the final visual design/);
+});
+
+test("stored projects accept bounded screen intent and reject malformed handoff context", () => {
+  const baseProject = {
+    activeScreenId: "screen",
+    screens: [{ id: "screen", name: "Intent", intent: "A useful purpose", grid, blocks: [] }],
+  };
+  assert.equal(isStoredProject(baseProject), true);
+  assert.equal(
+    isStoredProject({
+      ...baseProject,
+      screens: [{ ...baseProject.screens[0], intent: "x".repeat(601) }],
+    }),
+    false,
+  );
+  assert.equal(
+    isStoredProject({
+      ...baseProject,
+      screens: [{ ...baseProject.screens[0], intent: 42 }],
+    }),
+    false,
+  );
 });
 
 test("block element choices export as native HTML instead of labeled sections", () => {

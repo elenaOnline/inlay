@@ -83,6 +83,8 @@ export interface GridSettings {
 export interface Screen {
   id: string;
   name: string;
+  /** Optional human-readable purpose carried into agent handoffs. */
+  intent?: string;
   grid: GridSettings;
   blocks: Block[];
 }
@@ -116,6 +118,7 @@ export interface CreateBlockInput {
 export interface CreateScreenInput {
   id?: string;
   name?: string;
+  intent?: string;
   grid?: Partial<GridSettings>;
   blocks?: Block[];
 }
@@ -274,6 +277,7 @@ export function createScreen(input: CreateScreenInput = {}): Screen {
   return {
     id: input.id ?? createId("screen"),
     name: input.name?.trim() || "Untitled screen",
+    intent: input.intent?.slice(0, 600) ?? "",
     grid: {
       columns: integer(grid.columns ?? DEFAULT_GRID.columns, 1),
       rows: integer(grid.rows ?? DEFAULT_GRID.rows, 1),
@@ -392,6 +396,7 @@ export function duplicateScreen(project: Project, screenId: string): Project {
   const source = project.screens[index];
   const duplicate = createScreen({
     name: `${source.name} copy`,
+    intent: source.intent,
     grid: source.grid,
     blocks: source.blocks.map((block) => ({
       ...block,
@@ -992,6 +997,9 @@ function exportBlock(
  */
 export function exportScreenHtml(screen: Screen): string {
   const normalized = createScreen(screen);
+  const intent = normalized.intent?.trim() ?? "";
+  const description =
+    intent || `Structural wireframe for ${normalized.name}, exported from Inlay.`;
   const metrics = pixelMetrics(normalized.grid);
   const blocks = [...normalized.blocks]
     .sort((a, b) => a.zIndex - b.zIndex)
@@ -1008,6 +1016,9 @@ export function exportScreenHtml(screen: Screen): string {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtml(normalized.name)}</title>
+  <meta name="description" content="${escapeHtml(description)}" />
+  <meta name="generator" content="Inlay" />
+  <meta name="inlay:handoff" content="Structure, hierarchy, and geometry are authoritative; visual styling is illustrative." />
   <style>
     *,*::before,*::after{box-sizing:border-box}
     html,body{margin:0;min-height:100%;background:#f5f3ee;color:#25231f;font-family:ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
@@ -1030,7 +1041,7 @@ export function exportScreenHtml(screen: Screen): string {
   </style>
 </head>
 <body>
-  <main class="wireframe" aria-label="${escapeHtml(normalized.name)}" data-grid-columns="${normalized.grid.columns}" data-grid-rows="${normalized.grid.rows}">
+  <main class="wireframe" aria-label="${escapeHtml(normalized.name)}" data-screen-intent="${escapeHtml(intent)}" data-grid-columns="${normalized.grid.columns}" data-grid-rows="${normalized.grid.rows}">
 ${blocks}
   </main>
 </body>

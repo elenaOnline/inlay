@@ -17,6 +17,8 @@ complexity of a full design suite.
   reshape each exposed union edge independently.
 - Manage, inline-rename, and duplicate multiple screens that share the current
   grid settings.
+- Capture each screen's intent, carry it into the exported file, and copy a
+  concise agent note that explains how to interpret the handoff.
 - Adjust cell size, cell gap, grid visibility, canvas size, and focal zoom. The
   maximum complete row/column count is generated automatically and every cell
   stays square.
@@ -25,7 +27,8 @@ complexity of a full design suite.
   guidance, fitted screen changes, and focused multi-selection actions.
 - Autosave validated project data in the browser.
 - Export any screen as standalone, exact-layout HTML whose blocks are the
-  selected native elements, with embedded CSS and machine-readable grid metadata.
+  selected native elements, with embedded CSS, machine-readable intent, grid
+  metadata, and an explicit structure-over-styling handoff contract.
 
 ## Run locally
 

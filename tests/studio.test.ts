@@ -78,6 +78,7 @@ test("history supports undo and redo without mutating snapshots", () => {
 
 test("HTML export is self-contained, semantic, escaped, and exact", () => {
   let screen = createProject().screens[0];
+  screen = { ...screen, intent: "Confirm the order & submit payment." };
   screen = addBlock(screen, {
     kind: "button",
     x: 2,
@@ -91,6 +92,8 @@ test("HTML export is self-contained, semantic, escaped, and exact", () => {
   assert.match(html, /<button\b/);
   assert.match(html, /&lt;Save&gt;/);
   assert.match(html, /data-grid-columns="12"/);
+  assert.match(html, /data-screen-intent="Confirm the order &amp; submit payment\."/);
+  assert.match(html, /meta name="inlay:handoff"/);
   assert.match(html, /width:960px;height:720px/);
   assert.doesNotMatch(html, /<script\b/);
 });

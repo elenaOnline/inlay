@@ -265,6 +265,9 @@ Seed a stress project containing three screens, 40+ objects, three nesting level
 - [ ] Empty screens, special-character names, Unicode, nested blocks, maximum grid, and concave shapes export successfully.
 - [ ] The filename is safe and useful across macOS, Windows, and Linux conventions.
 - [ ] HTML validates to the practical extent possible and produces no console errors when opened.
+- [ ] Optional screen intent is escaped into inspectable metadata without changing the rendered layout.
+- [ ] The export distinguishes authoritative structure from illustrative wireframe styling.
+- [ ] The copied agent note names the exported file, includes the screen intent when present, and preserves that distinction.
 
 ## 12. Technical quality
 

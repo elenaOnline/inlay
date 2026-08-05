@@ -103,6 +103,7 @@ type StudioBlock = {
 type StudioScreen = {
   id: string;
   name: string;
+  intent?: string;
   blocks: StudioBlock[];
   grid: GridSettings;
 };
@@ -186,6 +187,7 @@ type PenDraft = {
 
 const STORAGE_KEY = "inlay-studio-project-v1";
 const LEGACY_STORAGE_KEY = "gridcraft-studio-project-v1";
+const SCREEN_INTENT_LIMIT = 600;
 const DEFAULT_GRID: GridSettings = {
   columns: 15,
   rows: 17,
@@ -307,6 +309,7 @@ const makeInitialProject = (): ProjectState => {
       {
         id: screenId,
         name: "Homepage",
+        intent: "",
         blocks: [],
         grid: { ...DEFAULT_GRID },
       },
@@ -432,6 +435,17 @@ const safeFilename = (name: string) =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "") || "wireframe";
 
+export function buildAgentHandoffNote(screen: StudioScreen): string {
+  const filename = `${safeFilename(screen.name)}.html`;
+  const intent = screen.intent?.trim();
+  return [
+    `Use the attached ${filename} as the structural source of truth for ${screen.name}.`,
+    intent ? `Screen intent: ${intent}` : "Infer the screen's purpose from its labels and semantic elements.",
+    "Preserve the hierarchy, element roles, ordering, and relative geometry.",
+    "The wireframe styling is illustrative, not the final visual design; translate it into the target product's design system.",
+  ].join("\n");
+}
+
 const isTypingTarget = (target: EventTarget | null) => {
   const element = target as HTMLElement | null;
   return Boolean(
@@ -480,6 +494,9 @@ export function isStoredProject(value: unknown): value is ProjectState {
         !screen ||
         typeof screen.id !== "string" ||
         typeof screen.name !== "string" ||
+        (screen.intent !== undefined &&
+          (typeof screen.intent !== "string" ||
+            screen.intent.length > SCREEN_INTENT_LIMIT)) ||
         !Array.isArray(screen.blocks) ||
         !screen.grid ||
         !isFiniteInteger(screen.grid.columns, 1) ||
@@ -835,6 +852,7 @@ export function normalizeProjectGrids(project: ProjectState): ProjectState {
       });
       return {
         ...screen,
+        intent: screen.intent ?? "",
         grid: {
           ...screen.grid,
           ...counts,
@@ -1600,6 +1618,9 @@ export function buildScreenHtml(screen: StudioScreen): string {
   const markup = (childrenByParent.get(undefined) ?? [])
     .map((block) => exportBlockMarkup(block, exportScreen, childrenByParent))
     .join("\n");
+  const intent = screen.intent?.trim() ?? "";
+  const description =
+    intent || `Structural wireframe for ${screen.name}, exported from Inlay.`;
   const css = `*{box-sizing:border-box}body{margin:0;padding:32px;background:#f4f0e7;color:#20201d;font-family:Arial,sans-serif;overflow:auto}.wireframe{position:relative;width:${screen.grid.width}px;height:${screen.grid.height}px;margin:auto;overflow:hidden;background:#fbf9f4;box-shadow:0 12px 40px #2f271c1a}.block{position:absolute;display:flex;align-items:center;justify-content:center;margin:0;border:var(--stroke-width) solid var(--stroke);border-radius:var(--radius);background:color-mix(in srgb,var(--fill) calc(var(--opacity)*100%),transparent);color:#20201d;font:600 12px/1.35 Arial,sans-serif}.block--text,.block--arrow{border-color:transparent;background:transparent;color:var(--ink)}.block-label,.element-content{position:relative;z-index:2;max-width:90%;overflow:hidden;text-overflow:ellipsis;white-space:inherit}.block--text .block-label{padding:2px 4px;border-radius:2px;background:#fbf9f4e6;overflow-wrap:anywhere}.block--button{appearance:none;cursor:pointer}.block--input,.block--textarea,.block--select{padding:8px;font:500 12px/1.35 Arial,sans-serif}.block--textarea{resize:none}.block--slider,.block--progress{padding:8px}.block--image{object-fit:contain;background:linear-gradient(33deg,transparent 49.5%,color-mix(in srgb,var(--stroke) 35%,transparent) 50%,transparent 50.5%),linear-gradient(-33deg,transparent 49.5%,color-mix(in srgb,var(--stroke) 35%,transparent) 50%,transparent 50.5%),color-mix(in srgb,var(--fill) calc(var(--opacity)*100%),transparent)}.block--video{background:#20201d}.block--heading,.block--paragraph{justify-content:flex-start;padding:8px;text-align:left}.block--heading{font-size:20px}.block--paragraph{font-weight:400}.block--divider{display:block;border:0;border-top:var(--stroke-width) solid var(--stroke);border-radius:0;background:transparent}.block svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;filter:drop-shadow(0 0 1.5px #fbf9f4) drop-shadow(0 0 1.5px #fbf9f4)}.block svg line,.block svg polyline,.block svg polygon{fill:none;stroke:var(--ink);stroke-width:2;vector-effect:non-scaling-stroke}.block--arrow svg polyline{stroke-width:var(--stroke-width)}.block svg marker path{fill:var(--ink);stroke:none}.union-cells{position:absolute;inset:0}.union-cells i{position:absolute;border-style:solid;border-color:var(--stroke);background:color-mix(in srgb,var(--fill) calc(var(--opacity)*100%),transparent)}.block--compound,.block--pen[data-grid-cells]{border:0;background:transparent}@media(max-width:640px){body{padding:12px}}`;
   return `<!doctype html>
 <html lang="en">
@@ -1607,11 +1628,13 @@ export function buildScreenHtml(screen: StudioScreen): string {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${escapeHtml(screen.name)} · Inlay wireframe</title>
+  <meta name="description" content="${escapeHtml(description)}">
   <meta name="generator" content="Inlay">
+  <meta name="inlay:handoff" content="Structure, hierarchy, and geometry are authoritative; visual styling is illustrative.">
   <style>${css}</style>
 </head>
 <body>
-  <main class="wireframe" aria-label="${escapeHtml(screen.name)} wireframe" data-grid-columns="${screen.grid.columns}" data-grid-rows="${screen.grid.rows}" data-grid-cell-size="${screen.grid.cellSize}" data-screen-width="${screen.grid.width}" data-screen-height="${screen.grid.height}">
+  <main class="wireframe" aria-label="${escapeHtml(screen.name)} wireframe" data-screen-intent="${escapeHtml(intent)}" data-grid-columns="${screen.grid.columns}" data-grid-rows="${screen.grid.rows}" data-grid-cell-size="${screen.grid.cellSize}" data-screen-width="${screen.grid.width}" data-screen-height="${screen.grid.height}">
 ${markup}
   </main>
 </body>
@@ -3708,6 +3731,7 @@ export function WireframeStudio() {
             {
               id,
               name: `Screen ${current.screens.length + 1}`,
+              intent: "",
               blocks: [],
               grid: { ...(template?.grid ?? DEFAULT_GRID) },
             },
@@ -4376,7 +4400,19 @@ export function WireframeStudio() {
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(href), 1000);
-    setNotice(`${filename} downloaded`);
+    setNotice(`${filename} is ready to share with an agent`);
+  };
+
+  const copyAgentNote = async () => {
+    if (!activeScreen) return;
+    const note = buildAgentHandoffNote(activeScreen);
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
+      await navigator.clipboard.writeText(note);
+      setNotice(`Agent note copied — attach ${safeFilename(activeScreen.name)}.html`);
+    } catch {
+      setNotice("Copy unavailable — the handoff note remains in Screen intent");
+    }
   };
 
   const onCanvasPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -4481,8 +4517,13 @@ export function WireframeStudio() {
             ↷
           </button>
           <span className="wf-topbar__rule" aria-hidden="true" />
-          <button className="wf-button wf-button--export" type="button" onClick={exportHtml}>
-            <span aria-hidden="true">↓</span> Export HTML
+          <button
+            className="wf-button wf-button--export"
+            type="button"
+            onClick={exportHtml}
+            title="Download agent-ready HTML"
+          >
+            <span aria-hidden="true">↓</span> Export handoff
           </button>
         </div>
       </header>
@@ -6053,6 +6094,42 @@ export function WireframeStudio() {
           )
         ) : (
           <div className="wf-inspector" data-testid="canvas-inspector">
+            <section className="wf-inspector-section wf-handoff-section">
+              <div className="wf-section-heading-row">
+                <h2>Handoff</h2>
+                <span>Optional</span>
+              </div>
+              <label className="wf-field wf-field--textarea">
+                <span>Screen intent</span>
+                <textarea
+                  value={activeScreen.intent ?? ""}
+                  maxLength={SCREEN_INTENT_LIMIT}
+                  rows={4}
+                  placeholder="What should this screen help someone do?"
+                  onFocus={beginInspectorEdit}
+                  onBlur={() => finishInspectorEdit("Screen intent updated")}
+                  onChange={(event) => {
+                    const intent = event.target.value;
+                    updateActiveScreen(
+                      (screen) => ({ ...screen, intent }),
+                      undefined,
+                      false,
+                    );
+                  }}
+                />
+                <small className="wf-field-support">
+                  <span>Included in exported HTML and the agent note.</span>
+                  <span>{(activeScreen.intent ?? "").length}/{SCREEN_INTENT_LIMIT}</span>
+                </small>
+              </label>
+              <button
+                type="button"
+                className="wf-wide-action wf-wide-action--handoff"
+                onClick={copyAgentNote}
+              >
+                Copy agent note
+              </button>
+            </section>
             <section className="wf-inspector-section">
               <h2>Screen size</h2>
               <label className="wf-field">
@@ -6167,8 +6244,8 @@ export function WireframeStudio() {
             <section className="wf-inspector-section wf-inspector-section--tip">
               <span className="wf-tip-mark" aria-hidden="true">✦</span>
               <div>
-                <h2>Grid-first by design</h2>
-                <p>Every element stays aligned as you draw, move, resize, and export.</p>
+                <h2>Sketch the structure</h2>
+                <p>Map what goes where. Inlay keeps the result aligned and ready to hand to an agent.</p>
               </div>
             </section>
             )}

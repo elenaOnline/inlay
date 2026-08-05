@@ -47,6 +47,8 @@ A project is the locally persisted document. It owns an ordered list of screens 
 A screen owns:
 
 - a unique stable ID and editable name,
+- an optional plain-language intent describing what the screen should help a
+  person accomplish,
 - artboard width and height,
 - square-cell size, generated columns/rows, and visual gap,
 - ordered blocks, labels, and arrows,
@@ -257,6 +259,7 @@ Tab order follows header, primary tools, canvas objects in paint order, contextu
 Export operates on the active screen and downloads one standalone UTF-8 `.html` file named from the sanitized screen name. It contains:
 
 - `<!doctype html>`, language, charset, viewport, and descriptive title,
+- the optional screen intent and a concise handoff contract in metadata,
 - one `<main class="wf-screen">` with designed width/height and grid metadata,
 - one semantic element per block, with stable IDs, type/style, grid coordinates, z-order, and optional accessible label in `data-*` attributes,
 - nested block elements that reflect the parent-child tree,
@@ -264,6 +267,12 @@ Export operates on the active screen and downloads one standalone UTF-8 `.html` 
 - explicit vertex or occupied-cell metadata for union and polygon blocks,
 - a small inline `<style>` that reproduces the layout responsively,
 - no application chrome, scripts, external fonts, remote assets, tracking, or hidden project data.
+
+The handoff contract makes the distinction explicit: hierarchy, element roles,
+ordering, and relative geometry are authoritative; the wireframe's visual
+styling is illustrative. A companion **Copy agent note** action produces a short
+prompt that references the exported filename and repeats this distinction, so
+the wireframe is not mistaken for a finished visual design.
 
 The rendered screen preserves the designed aspect ratio and scales down to its container. Geometry should be expressed as percentages or CSS custom properties derived from integer grid coordinates, while the original integer coordinates remain inspectable in `data-grid-x`, `data-grid-y`, `data-grid-width`, and `data-grid-height`.
 
@@ -286,6 +295,7 @@ Export is deterministic: identical screen state produces equivalent markup apart
   elements, and union.
 - Undo/redo, keyboard basics, and visible active/save state.
 - Local autosave and deterministic standalone HTML export.
+- Screen intent and a copyable agent handoff note.
 - Responsive application shell, keyboard operability, clear focus, and baseline WCAG 2.1 AA.
 
 ### P1 — strong fast follows
