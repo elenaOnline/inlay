@@ -188,6 +188,8 @@ type PenDraft = {
 const STORAGE_KEY = "inlay-studio-project-v1";
 const LEGACY_STORAGE_KEY = "gridcraft-studio-project-v1";
 const SCREEN_INTENT_LIMIT = 600;
+// Keep this synchronized with the documented compact-shell media query in globals.css.
+const COMPACT_VIEWPORT_MAX = 900;
 const DEFAULT_GRID: GridSettings = {
   columns: 15,
   rows: 17,
@@ -1955,6 +1957,122 @@ function treePaintOrder(blocks: StudioBlock[]) {
   return order;
 }
 
+export function validateNumericDraft(rawValue: string, minimum: number, maximum: number) {
+  const trimmed = rawValue.trim();
+  const range = `${minimum}–${maximum}`;
+  if (!trimmed) {
+    return { valid: false as const, message: `Whole number, ${range}.` };
+  }
+  if (!/^-?\d+$/.test(trimmed)) {
+    return { valid: false as const, message: `Whole number, ${range}.` };
+  }
+  const value = Number(trimmed);
+  if (value < minimum || value > maximum) {
+    return { valid: false as const, message: `Use ${range}.` };
+  }
+  return { valid: true as const, value };
+}
+
+type NumericDraftFieldProps = {
+  id: string;
+  label: string;
+  accessibleLabel: string;
+  value: number;
+  minimum: number;
+  maximum: number;
+  disabled?: boolean;
+  onCommit: (value: number) => void;
+};
+
+function NumericDraftField({
+  id,
+  label,
+  accessibleLabel,
+  value,
+  minimum,
+  maximum,
+  disabled = false,
+  onCommit,
+}: NumericDraftFieldProps) {
+  const [draft, setDraft] = useState(String(value));
+  const [error, setError] = useState<string | null>(null);
+  const editingRef = useRef(false);
+  const suppressBlurRef = useRef(false);
+  const helpId = `${id}-help`;
+
+  useEffect(() => {
+    if (editingRef.current) return;
+    setDraft(String(value));
+    setError(null);
+  }, [value]);
+
+  const commitDraft = () => {
+    const result = validateNumericDraft(draft, minimum, maximum);
+    if (!result.valid) {
+      setError(result.message);
+      return;
+    }
+    setDraft(String(result.value));
+    setError(null);
+    if (result.value !== value) onCommit(result.value);
+  };
+
+  return (
+    <label className="wf-number-field">
+      <span>{label}</span>
+      <input
+        id={id}
+        type="text"
+        inputMode="numeric"
+        value={draft}
+        disabled={disabled}
+        aria-label={accessibleLabel}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={helpId}
+        onFocus={() => {
+          editingRef.current = true;
+        }}
+        onChange={(event) => {
+          const nextDraft = event.target.value;
+          setDraft(nextDraft);
+          if (!nextDraft.trim() || /^[+-]?$/.test(nextDraft.trim())) {
+            setError(null);
+            return;
+          }
+          const result = validateNumericDraft(nextDraft, minimum, maximum);
+          setError(result.valid ? null : result.message);
+        }}
+        onBlur={() => {
+          editingRef.current = false;
+          if (suppressBlurRef.current) {
+            suppressBlurRef.current = false;
+            return;
+          }
+          commitDraft();
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            commitDraft();
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            suppressBlurRef.current = true;
+            setDraft(String(value));
+            setError(null);
+            event.currentTarget.blur();
+          }
+        }}
+      />
+      <small
+        id={helpId}
+        className={error ? "wf-number-field__help wf-number-field__help--error" : "wf-number-field__help"}
+      >
+        {error ?? `${minimum}–${maximum}`}
+      </small>
+    </label>
+  );
+}
+
 export function WireframeStudio() {
   const [project, setProject] = useState<ProjectState>(makeInitialProject);
   const [hydrated, setHydrated] = useState(false);
@@ -1986,6 +2104,9 @@ export function WireframeStudio() {
   } | null>(null);
   const [renamingScreenId, setRenamingScreenId] = useState<string | null>(null);
   const [renamingScreenName, setRenamingScreenName] = useState("");
+  const [openScreenMenuId, setOpenScreenMenuId] = useState<string | null>(null);
+  const [screenMenuPosition, setScreenMenuPosition] = useState({ top: 0, left: 0 });
+  const [manualCopyNote, setManualCopyNote] = useState<string | null>(null);
   const [notice, setNotice] = useState("Ready");
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("saved");
   const [historyAvailability, setHistoryAvailability] = useState({
@@ -1999,6 +2120,10 @@ export function WireframeStudio() {
   const leftCloseRef = useRef<HTMLButtonElement>(null);
   const rightCloseRef = useRef<HTMLButtonElement>(null);
   const labelInputRef = useRef<HTMLInputElement>(null);
+  const manualCopyRef = useRef<HTMLTextAreaElement>(null);
+  const screenMenuRef = useRef<HTMLDivElement>(null);
+  const screenMenuTriggerRefs = useRef(new Map<string, HTMLButtonElement>());
+  const screenSelectRefs = useRef(new Map<string, HTMLButtonElement>());
   const suppressLabelBlurRef = useRef(false);
   const deleteChoiceRef = useRef<HTMLButtonElement>(null);
   const historyRef = useRef<ProjectState[]>([]);
@@ -2059,6 +2184,64 @@ export function WireframeStudio() {
     () => treePaintOrder(activeScreen?.blocks ?? []),
     [activeScreen],
   );
+  const primaryGeometryRanges = useMemo(() => {
+    if (!primaryBlock || !activeScreen) return null;
+    const descendants = getDescendantIds(activeScreen, primaryBlock.id);
+    const movingIds = new Set([primaryBlock.id, ...descendants]);
+    const moving = activeScreen.blocks.filter((block) => movingIds.has(block.id));
+    const parent = primaryBlock.parentId
+      ? activeScreen.blocks.find((block) => block.id === primaryBlock.parentId)
+      : undefined;
+    const xMinimumDelta = Math.max(
+      -Math.min(...moving.map((block) => block.x)),
+      parent ? parent.x - primaryBlock.x : Number.NEGATIVE_INFINITY,
+    );
+    const xMaximumDelta = Math.min(
+      ...moving.map((block) => activeScreen.grid.columns - block.x - block.w),
+      parent
+        ? parent.x + parent.w - primaryBlock.x - primaryBlock.w
+        : Number.POSITIVE_INFINITY,
+    );
+    const yMinimumDelta = Math.max(
+      -Math.min(...moving.map((block) => block.y)),
+      parent ? parent.y - primaryBlock.y : Number.NEGATIVE_INFINITY,
+    );
+    const yMaximumDelta = Math.min(
+      ...moving.map((block) => activeScreen.grid.rows - block.y - block.h),
+      parent
+        ? parent.y + parent.h - primaryBlock.y - primaryBlock.h
+        : Number.POSITIVE_INFINITY,
+    );
+    const childBlocks = activeScreen.blocks.filter((block) => descendants.has(block.id));
+    const minimumWidth = childBlocks.length
+      ? Math.max(...childBlocks.map((block) => block.x + block.w - primaryBlock.x))
+      : 1;
+    const minimumHeight = childBlocks.length
+      ? Math.max(...childBlocks.map((block) => block.y + block.h - primaryBlock.y))
+      : 1;
+    return {
+      x: {
+        minimum: primaryBlock.x + xMinimumDelta + 1,
+        maximum: primaryBlock.x + xMaximumDelta + 1,
+      },
+      y: {
+        minimum: primaryBlock.y + yMinimumDelta + 1,
+        maximum: primaryBlock.y + yMaximumDelta + 1,
+      },
+      w: {
+        minimum: minimumWidth,
+        maximum: parent
+          ? parent.x + parent.w - primaryBlock.x
+          : activeScreen.grid.columns - primaryBlock.x,
+      },
+      h: {
+        minimum: minimumHeight,
+        maximum: parent
+          ? parent.y + parent.h - primaryBlock.y
+          : activeScreen.grid.rows - primaryBlock.y,
+      },
+    };
+  }, [activeScreen, primaryBlock]);
 
   useEffect(() => {
     if (!pendingTextEditId || primaryBlock?.id !== pendingTextEditId || !rightOpen) {
@@ -2077,18 +2260,108 @@ export function WireframeStudio() {
     return () => window.cancelAnimationFrame(frame);
   }, [pendingDelete]);
 
+  useEffect(() => {
+    if (!manualCopyNote) return;
+    const frame = window.requestAnimationFrame(() => {
+      manualCopyRef.current?.focus();
+      manualCopyRef.current?.select();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [manualCopyNote]);
+
+  const closeScreenMenu = useCallback((restoreFocus = true) => {
+    const closingId = openScreenMenuId;
+    setOpenScreenMenuId(null);
+    if (restoreFocus && closingId) {
+      window.requestAnimationFrame(() => {
+        screenMenuTriggerRefs.current.get(closingId)?.focus();
+      });
+    }
+  }, [openScreenMenuId]);
+
+  const toggleScreenMenu = useCallback(
+    (screenId: string, trigger: HTMLButtonElement) => {
+      if (openScreenMenuId === screenId) {
+        closeScreenMenu();
+        return;
+      }
+      const rect = trigger.getBoundingClientRect();
+      const menuWidth = 156;
+      const menuHeight = 126;
+      setScreenMenuPosition({
+        left: clamp(rect.right - menuWidth, 8, window.innerWidth - menuWidth - 8),
+        top:
+          rect.bottom + menuHeight <= window.innerHeight - 8
+            ? rect.bottom + 4
+            : Math.max(8, rect.top - menuHeight - 4),
+      });
+      setOpenScreenMenuId(screenId);
+    },
+    [closeScreenMenu, openScreenMenuId],
+  );
+
+  useEffect(() => {
+    if (!openScreenMenuId) return;
+    const frame = window.requestAnimationFrame(() => {
+      screenMenuRef.current
+        ?.querySelector<HTMLButtonElement>('[role="menuitem"]')
+        ?.focus();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [openScreenMenuId]);
+
+  useEffect(() => {
+    if (!openScreenMenuId) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      const trigger = screenMenuTriggerRefs.current.get(openScreenMenuId);
+      if (
+        target &&
+        !screenMenuRef.current?.contains(target) &&
+        !trigger?.contains(target)
+      ) {
+        closeScreenMenu(false);
+      }
+    };
+    const closeForViewportChange = () => closeScreenMenu(false);
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("resize", closeForViewportChange);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("resize", closeForViewportChange);
+    };
+  }, [closeScreenMenu, openScreenMenuId]);
+
+  const onScreenMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const items = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+    );
+    const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement);
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowDown") nextIndex = (currentIndex + 1) % items.length;
+    if (event.key === "ArrowUp") nextIndex = (currentIndex - 1 + items.length) % items.length;
+    if (event.key === "Home") nextIndex = 0;
+    if (event.key === "End") nextIndex = items.length - 1;
+    if (nextIndex === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    items[nextIndex]?.focus();
+  };
+
   const openDrawer = useCallback((side: "left" | "right") => {
     if (side === "left") {
       setLeftOpen(true);
-      if (window.innerWidth <= 1040) setRightOpen(false);
+      if (compact) setRightOpen(false);
     } else {
       setRightOpen(true);
-      if (window.innerWidth <= 1040) setLeftOpen(false);
+      if (compact) setLeftOpen(false);
     }
-    window.requestAnimationFrame(() => {
-      (side === "left" ? leftCloseRef : rightCloseRef).current?.focus();
-    });
-  }, []);
+    if (compact) {
+      window.requestAnimationFrame(() => {
+        (side === "left" ? leftCloseRef : rightCloseRef).current?.focus();
+      });
+    }
+  }, [compact]);
 
   const closeDrawer = useCallback((side: "left" | "right", restoreFocus = true) => {
     if (side === "left") setLeftOpen(false);
@@ -2118,7 +2391,7 @@ export function WireframeStudio() {
 
   useEffect(() => {
     const collapseDrawersForCompactViewport = () => {
-      const isCompact = window.innerWidth <= 1040;
+      const isCompact = window.innerWidth <= COMPACT_VIEWPORT_MAX;
       setCompact(isCompact);
       if (isCompact) {
         setLeftOpen(false);
@@ -2541,6 +2814,7 @@ export function WireframeStudio() {
     setKeyboardCursor({ x: 0, y: 0 });
     setPendingTextEditId(null);
     setPendingDelete(null);
+    setManualCopyNote(null);
   }, []);
 
   const onCanvasPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -2659,7 +2933,7 @@ export function WireframeStudio() {
   };
 
   const onResizePointerDown = (
-    event: ReactPointerEvent<HTMLButtonElement>,
+    event: ReactPointerEvent<HTMLSpanElement>,
     block: StudioBlock,
     handle: Handle,
   ) => {
@@ -3590,6 +3864,11 @@ export function WireframeStudio() {
         setHelpOpen(false);
         return;
       }
+      if (openScreenMenuId && event.key === "Escape") {
+        event.preventDefault();
+        closeScreenMenu();
+        return;
+      }
       const mod = event.metaKey || event.ctrlKey;
       const key = event.key.toLowerCase();
       if (event.key === "Backspace" && penDraftRef.current) {
@@ -3646,7 +3925,7 @@ export function WireframeStudio() {
           return;
         }
         if (cancelActiveInteraction()) return;
-        if (window.innerWidth <= 1040 && (leftOpen || rightOpen)) {
+        if (compact && (leftOpen || rightOpen)) {
           if (leftOpen) closeDrawer("left");
           else closeDrawer("right");
           return;
@@ -3701,12 +3980,15 @@ export function WireframeStudio() {
     activeScreen,
     chooseTool,
     closeDrawer,
+    closeScreenMenu,
+    compact,
     deleteSelected,
     duplicateSelected,
     finishPendingDelete,
     helpOpen,
     leftOpen,
     nudgeSelected,
+    openScreenMenuId,
     pendingDelete,
     redo,
     reorderSelected,
@@ -3716,6 +3998,16 @@ export function WireframeStudio() {
     tool,
     undo,
   ]);
+
+  const focusNewActiveScreen = (screenId: string) => {
+    if (compact) closeDrawer("left", false);
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        if (compact) canvasRef.current?.focus();
+        else screenSelectRefs.current.get(screenId)?.focus();
+      });
+    });
+  };
 
   const addScreen = () => {
     const id = makeId("screen");
@@ -3742,9 +4034,11 @@ export function WireframeStudio() {
     );
     resetCanvasTransientState();
     setSelectedIds([]);
+    focusNewActiveScreen(id);
   };
 
   const duplicateScreen = (screenId: string) => {
+    setOpenScreenMenuId(null);
     const source = project.screens.find((screen) => screen.id === screenId);
     if (!source) return;
     const id = makeId("screen");
@@ -3775,11 +4069,13 @@ export function WireframeStudio() {
     );
     resetCanvasTransientState();
     setSelectedIds([]);
+    focusNewActiveScreen(id);
   };
 
   const beginRenameScreen = (screenId: string) => {
     const screen = project.screens.find((item) => item.id === screenId);
     if (!screen) return;
+    setOpenScreenMenuId(null);
     setRenamingScreenId(screenId);
     setRenamingScreenName(screen.name);
   };
@@ -3803,9 +4099,13 @@ export function WireframeStudio() {
 
   const deleteScreen = (screenId: string) => {
     if (project.screens.length === 1) {
-      setNotice("A project needs at least one screen");
+      setNotice("A project needs one screen.");
       return;
     }
+    const deletedIndex = project.screens.findIndex((screen) => screen.id === screenId);
+    const focusTarget =
+      project.screens[deletedIndex - 1] ?? project.screens[deletedIndex + 1];
+    setOpenScreenMenuId(null);
     commit(
       (current) => {
         const index = current.screens.findIndex((screen) => screen.id === screenId);
@@ -3823,6 +4123,27 @@ export function WireframeStudio() {
     );
     resetCanvasTransientState();
     setSelectedIds([]);
+    window.requestAnimationFrame(() => {
+      if (focusTarget) screenSelectRefs.current.get(focusTarget.id)?.focus();
+    });
+  };
+
+  const activateScreen = (screen: StudioScreen) => {
+    if (screen.id !== activeScreen.id) {
+      setProject((current) => {
+        const next = { ...current, activeScreenId: screen.id };
+        projectRef.current = next;
+        return next;
+      });
+      resetCanvasTransientState();
+      setSaveStatus("saving");
+      setNotice(`${screen.name} opened`);
+      setSelectedIds([]);
+    }
+    if (compact) {
+      closeDrawer("left", false);
+      window.requestAnimationFrame(() => canvasRef.current?.focus());
+    }
   };
 
   const updateGrid = (patch: Partial<GridSettings>, addHistory = true) => {
@@ -4098,7 +4419,8 @@ export function WireframeStudio() {
           : undefined;
 
         if (key === "x" || key === "y") {
-          const desiredDelta = Math.round(rawValue) - current[key];
+          const desiredModelCoordinate = Math.round(rawValue) - 1;
+          const desiredDelta = desiredModelCoordinate - current[key];
           const axisStart = key;
           const axisSize = key === "x" ? "w" : "h";
           const gridLimit =
@@ -4266,7 +4588,7 @@ export function WireframeStudio() {
     setSelectedIds([union.id]);
   };
 
-  const fitCanvas = useCallback(() => {
+  const fitCanvas = useCallback((announce = true) => {
     const host = canvasScrollRef.current;
     if (!host) return;
     const availableWidth = Math.max(240, host.clientWidth - (compact ? 76 : 192));
@@ -4285,14 +4607,16 @@ export function WireframeStudio() {
       host.scrollTo({
         left: Math.max(0, (host.scrollWidth - host.clientWidth) / 2),
         top: Math.max(0, (host.scrollHeight - host.clientHeight) / 2),
-        behavior: "smooth",
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+          ? "auto"
+          : "smooth",
       });
     });
-    setNotice("Canvas fitted");
+    if (announce) setNotice("Canvas fitted");
   }, [activeScreen.grid.height, activeScreen.grid.width, compact]);
 
   useEffect(() => {
-    const frame = window.requestAnimationFrame(fitCanvas);
+    const frame = window.requestAnimationFrame(() => fitCanvas(false));
     return () => window.cancelAnimationFrame(frame);
   }, [activeScreen.id, fitCanvas]);
 
@@ -4300,25 +4624,30 @@ export function WireframeStudio() {
     if (!activeScreen) return;
     if (event.target !== event.currentTarget) return;
     if (event.key.startsWith("Arrow")) {
+      if (tool === "select") return;
       event.preventDefault();
       event.stopPropagation();
-      setKeyboardCursor((current) => ({
-        x: clamp(
-          current.x +
-            (event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0),
-          0,
-          tool === "pen"
-            ? activeScreen.grid.columns
-            : activeScreen.grid.columns - 1,
-        ),
-        y: clamp(
-          current.y +
-            (event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0),
-          0,
-          tool === "pen" ? activeScreen.grid.rows : activeScreen.grid.rows - 1,
-        ),
-      }));
-      setNotice("Keyboard cursor moved");
+      setKeyboardCursor((current) => {
+        const next = {
+          x: clamp(
+            current.x +
+              (event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0),
+            0,
+            tool === "pen"
+              ? activeScreen.grid.columns
+              : activeScreen.grid.columns - 1,
+          ),
+          y: clamp(
+            current.y +
+              (event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0),
+            0,
+            tool === "pen" ? activeScreen.grid.rows : activeScreen.grid.rows - 1,
+          ),
+        };
+        if (next.x === current.x && next.y === current.y) return current;
+        setNotice(`Column ${next.x + 1}, row ${next.y + 1}`);
+        return next;
+      });
       return;
     }
     if (event.key === "Enter" && tool === "pen" && penDraftRef.current) {
@@ -4409,10 +4738,26 @@ export function WireframeStudio() {
     try {
       if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
       await navigator.clipboard.writeText(note);
+      setManualCopyNote(null);
       setNotice(`Agent note copied — attach ${safeFilename(activeScreen.name)}.html`);
     } catch {
-      setNotice("Copy unavailable — the handoff note remains in Screen intent");
+      setManualCopyNote(note);
+      setNotice("Copy unavailable — select and copy the note below");
     }
+  };
+
+  const finishTextAndReturnToCanvas = () => {
+    const textId = primaryBlock?.tool === "text" ? primaryBlock.id : null;
+    labelInputRef.current?.blur();
+    setTool("text");
+    closeDrawer("right", false);
+    setNotice("Text saved — place another label");
+    window.requestAnimationFrame(() => {
+      const selectedText = textId
+        ? canvasRef.current?.querySelector<HTMLElement>(`[data-testid="block-${textId}"]`)
+        : null;
+      (selectedText ?? canvasRef.current)?.focus();
+    });
   };
 
   const onCanvasPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -4521,9 +4866,10 @@ export function WireframeStudio() {
             className="wf-button wf-button--export"
             type="button"
             onClick={exportHtml}
-            title="Download agent-ready HTML"
+            aria-label="Export HTML"
+            title="Download active screen as HTML"
           >
-            <span aria-hidden="true">↓</span> Export handoff
+            <span aria-hidden="true">↓</span> Export HTML
           </button>
         </div>
       </header>
@@ -4549,101 +4895,149 @@ export function WireframeStudio() {
             </button>
           </span>
         </div>
-        <div className="wf-screen-list" data-testid="screen-list">
-          {project.screens.map((screen, index) => (
-            <div
-              className={[
-                "wf-screen-item",
-                screen.id === activeScreen.id ? "wf-screen-item--active" : "",
-              ].join(" ")}
-              key={screen.id}
-            >
-              {renamingScreenId === screen.id ? (
-                <div className="wf-screen-item__edit">
-                  <span className="wf-screen-item__number">
-                    {String(index + 1).padStart(2, "0")}
-                  </span>
-                  <input
-                    className="wf-screen-item__rename"
-                    value={renamingScreenName}
-                    aria-label={`Rename ${screen.name}`}
-                    autoFocus
-                    onClick={(event) => event.stopPropagation()}
-                    onChange={(event) => setRenamingScreenName(event.target.value)}
-                    onBlur={(event) =>
-                      finishRenameScreen(screen.id, event.currentTarget.value)
-                    }
-                    onKeyDown={(event) => {
-                      event.stopPropagation();
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        finishRenameScreen(screen.id, event.currentTarget.value);
-                      } else if (event.key === "Escape") {
-                        event.preventDefault();
-                        setRenamingScreenId(null);
-                        setRenamingScreenName("");
+        <div
+          className="wf-screen-list"
+          data-testid="screen-list"
+          onScroll={openScreenMenuId ? () => closeScreenMenu(false) : undefined}
+        >
+          {project.screens.map((screen, index) => {
+            const menuOpen = openScreenMenuId === screen.id;
+            const countLabel = `${screen.blocks.length} element${screen.blocks.length === 1 ? "" : "s"}`;
+            const menuId = `wf-screen-menu-${screen.id}`;
+            return (
+              <div
+                className={[
+                  "wf-screen-item",
+                  screen.id === activeScreen.id ? "wf-screen-item--active" : "",
+                ].join(" ")}
+                key={screen.id}
+              >
+                {renamingScreenId === screen.id ? (
+                  <div className="wf-screen-item__edit">
+                    <span className="wf-screen-item__number">
+                      {String(index + 1).padStart(2, "0")}
+                    </span>
+                    <input
+                      className="wf-screen-item__rename"
+                      value={renamingScreenName}
+                      aria-label={`Rename ${screen.name}`}
+                      autoFocus
+                      onClick={(event) => event.stopPropagation()}
+                      onChange={(event) => setRenamingScreenName(event.target.value)}
+                      onBlur={(event) =>
+                        finishRenameScreen(screen.id, event.currentTarget.value)
                       }
-                    }}
-                  />
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="wf-screen-item__select"
-                  onClick={() => {
-                    if (screen.id !== activeScreen.id) {
-                      setProject((current) => {
-                        const next = { ...current, activeScreenId: screen.id };
-                      projectRef.current = next;
-                      return next;
-                    });
-                    resetCanvasTransientState();
-                    setSaveStatus("saving");
-                      setNotice(`${screen.name} opened`);
-                    }
-                    setSelectedIds([]);
-                  }}
-                  aria-current={screen.id === activeScreen.id ? "page" : undefined}
-                  data-testid={`screen-${screen.id}`}
-                >
-                  <span className="wf-screen-item__number">
-                    {String(index + 1).padStart(2, "0")}
-                  </span>
-                  <span className="wf-screen-item__name">{screen.name}</span>
-                  <span className="wf-screen-item__count">{screen.blocks.length}</span>
-                </button>
-              )}
-              {renamingScreenId !== screen.id && (
-              <div className="wf-screen-item__actions">
-                <button
-                  type="button"
-                  onClick={() => beginRenameScreen(screen.id)}
-                  aria-label={`Rename ${screen.name}`}
-                  title="Rename"
-                >
-                  ✎
-                </button>
-                <button
-                  type="button"
-                  onClick={() => duplicateScreen(screen.id)}
-                  aria-label={`Duplicate ${screen.name}`}
-                  title="Duplicate"
-                >
-                  ⧉
-                </button>
-                <button
-                  type="button"
-                  onClick={() => deleteScreen(screen.id)}
-                  aria-label={`Delete ${screen.name}`}
-                  title="Delete"
-                >
-                  ⌫
-                </button>
+                      onKeyDown={(event) => {
+                        event.stopPropagation();
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          finishRenameScreen(screen.id, event.currentTarget.value);
+                        } else if (event.key === "Escape") {
+                          event.preventDefault();
+                          setRenamingScreenId(null);
+                          setRenamingScreenName("");
+                        }
+                      }}
+                    />
+                  </div>
+                ) : (
+                  <>
+                    <button
+                      ref={(node) => {
+                        if (node) screenSelectRefs.current.set(screen.id, node);
+                        else screenSelectRefs.current.delete(screen.id);
+                      }}
+                      type="button"
+                      className="wf-screen-item__select"
+                      onClick={() => activateScreen(screen)}
+                      aria-current={screen.id === activeScreen.id ? "page" : undefined}
+                      data-testid={`screen-${screen.id}`}
+                    >
+                      <span className="wf-screen-item__number">
+                        {String(index + 1).padStart(2, "0")}
+                      </span>
+                      <span className="wf-screen-item__name">{screen.name}</span>
+                      <span
+                        className="wf-screen-item__count"
+                        aria-label={countLabel}
+                        title={countLabel}
+                      >
+                        {screen.blocks.length}
+                      </span>
+                    </button>
+                    <button
+                      ref={(node) => {
+                        if (node) screenMenuTriggerRefs.current.set(screen.id, node);
+                        else screenMenuTriggerRefs.current.delete(screen.id);
+                      }}
+                      type="button"
+                      className="wf-screen-item__menu-trigger"
+                      onClick={(event) =>
+                        toggleScreenMenu(screen.id, event.currentTarget)
+                      }
+                      aria-label={`Actions for ${screen.name}`}
+                      aria-haspopup="menu"
+                      aria-expanded={menuOpen}
+                      aria-controls={menuId}
+                    >
+                      <span aria-hidden="true">•••</span>
+                    </button>
+                  </>
+                )}
               </div>
+            );
+          })}
+        </div>
+        {openScreenMenuId && (() => {
+          const screen = project.screens.find((item) => item.id === openScreenMenuId);
+          if (!screen) return null;
+          const deleteReasonId = `wf-screen-delete-reason-${screen.id}`;
+          return (
+            <div
+              ref={screenMenuRef}
+              className="wf-screen-item__menu"
+              id={`wf-screen-menu-${screen.id}`}
+              role="menu"
+              aria-label={`${screen.name} actions`}
+              style={screenMenuPosition}
+              onKeyDown={onScreenMenuKeyDown}
+              onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) {
+                  closeScreenMenu(false);
+                }
+              }}
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => beginRenameScreen(screen.id)}
+              >
+                Rename
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => duplicateScreen(screen.id)}
+              >
+                Duplicate
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                aria-disabled={project.screens.length === 1}
+                aria-describedby={
+                  project.screens.length === 1 ? deleteReasonId : undefined
+                }
+                onClick={() => deleteScreen(screen.id)}
+              >
+                Delete
+              </button>
+              {project.screens.length === 1 && (
+                <small id={deleteReasonId}>A project needs one screen.</small>
               )}
             </div>
-          ))}
-        </div>
+          );
+        })()}
         <button className="wf-add-screen" type="button" onClick={addScreen}>
           <span aria-hidden="true">＋</span> New screen
         </button>
@@ -4696,13 +5090,19 @@ export function WireframeStudio() {
             type="button"
             className="wf-tool-button"
             onClick={unionSelection}
-            disabled={!unionReadiness.allowed}
+            onFocus={() => {
+              if (!unionReadiness.allowed) setNotice(unionReadiness.reason);
+            }}
+            aria-disabled={!unionReadiness.allowed}
+            aria-describedby="wf-union-readiness"
             aria-label="Union selected blocks"
-            title={unionReadiness.reason}
           >
             <span className="wf-tool-button__symbol wf-tool-button__symbol--union" aria-hidden="true">▦</span>
             <span className="wf-tool-button__label">Union</span>
           </button>
+          <span className="wf-sr-only" id="wf-union-readiness">
+            {unionReadiness.reason}
+          </span>
         </div>
         <div className="wf-tool-hint" aria-live="polite">
           <span aria-hidden="true">
@@ -4774,7 +5174,15 @@ export function WireframeStudio() {
                 >
                 <span className="wf-sr-only" id="wf-canvas-instructions">
                   Choose a drawing tool, move the keyboard cursor with arrow keys,
-                  then press Enter or Space to place an element.
+                  then press Enter or Space to place an element. With a resizable object
+                  selected, use Shift plus an arrow key to resize it by one cell.
+                </span>
+                <span className="wf-sr-only" id="wf-selected-object-instructions">
+                  Use arrow keys to move this object by one cell.
+                </span>
+                <span className="wf-sr-only" id="wf-selected-resizable-instructions">
+                  Use Shift plus an arrow key to resize this object by one cell. Resize
+                  handles are available for pointer use.
                 </span>
                 {activeScreen.grid.visible && (
                   <div className="wf-grid-visual" aria-hidden="true">
@@ -4905,17 +5313,6 @@ export function WireframeStudio() {
                   />
                 )}
 
-                {!activeScreen.blocks.length && !interaction && (
-                  <div className="wf-empty-canvas">
-                    <span className="wf-empty-canvas__gesture" aria-hidden="true">↘</span>
-                    <strong>Draw your first block</strong>
-                    <span>Choose Block, then drag across the grid.</span>
-                    <button type="button" onClick={() => chooseTool("block")}>
-                      Start with a block
-                    </button>
-                  </div>
-                )}
-
                 {activeScreen.blocks.map((block, index) => {
                   const isSelected = selectedIds.includes(block.id);
                   const parent = block.parentId
@@ -4990,6 +5387,20 @@ export function WireframeStudio() {
                       role="button"
                       tabIndex={0}
                       aria-pressed={isSelected}
+                      aria-describedby={
+                        isSelected
+                          ? isResizableBlock(block)
+                            ? "wf-selected-object-instructions wf-selected-resizable-instructions"
+                            : "wf-selected-object-instructions"
+                          : undefined
+                      }
+                      aria-keyshortcuts={
+                        isSelected
+                          ? isResizableBlock(block)
+                            ? "ArrowLeft ArrowRight ArrowUp ArrowDown Shift+ArrowLeft Shift+ArrowRight Shift+ArrowUp Shift+ArrowDown"
+                            : "ArrowLeft ArrowRight ArrowUp ArrowDown"
+                          : undefined
+                      }
                       aria-label={`${block.tool} ${block.kind}, ${blockLabel(block)}, column ${block.x + 1}, row ${block.y + 1}, ${block.w} by ${block.h} cells${parent ? `, nested inside ${blockLabel(parent)}` : ", top level"}`}
                     >
                       {(block.kind === "compound" || block.tool === "pen") &&
@@ -5396,16 +5807,14 @@ export function WireframeStudio() {
                             {block.h}r
                           </span>
                           {HANDLES.map((handle) => (
-                          <button
-                            type="button"
+                          <span
                             key={handle}
                             className={`wf-resize-handle wf-resize-handle--${handle}`}
                             onPointerDown={(event) =>
                               onResizePointerDown(event, block, handle)
                             }
-                            aria-label={`Resize ${blockLabel(block)} from ${handle}`}
+                            aria-hidden="true"
                             data-testid={`resize-${handle}`}
-                            tabIndex={-1}
                           />
                           ))}
                           </>
@@ -5451,6 +5860,27 @@ export function WireframeStudio() {
             </div>
           </div>
 
+          {!activeScreen.blocks.length && !interaction && (
+            <div className="wf-empty-canvas-overlay">
+              <div className="wf-empty-canvas">
+                <span className="wf-empty-canvas__gesture" aria-hidden="true">↘</span>
+                <strong>Draw your first block</strong>
+                <span>Choose Block, then drag across the grid.</span>
+                <button
+                  type="button"
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    chooseTool("block");
+                    window.requestAnimationFrame(() => canvasRef.current?.focus());
+                  }}
+                >
+                  Choose Block tool
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="wf-canvas-controls">
             <button
               type="button"
@@ -5470,7 +5900,7 @@ export function WireframeStudio() {
               ＋
             </button>
             <span />
-            <button type="button" onClick={fitCanvas}>Fit</button>
+            <button type="button" onClick={() => fitCanvas(true)}>Fit</button>
           </div>
 
           <div className="wf-statusbar" role="status">
@@ -5529,7 +5959,11 @@ export function WireframeStudio() {
           <span>Inspector</span>
           <span className="wf-panel-heading__actions">
             <span className="wf-panel-heading__meta">
-              {selectedIds.length > 1 ? `${selectedIds.length} selected` : primaryBlock ? `#${primaryBlock.id.slice(-4)}` : "Properties"}
+              {selectedIds.length > 1
+                ? `${selectedIds.length} selected`
+                : primaryBlock
+                  ? blockLabel(primaryBlock)
+                  : "Properties"}
             </span>
             <button
               ref={rightCloseRef}
@@ -5550,7 +5984,7 @@ export function WireframeStudio() {
               setInspectorChoice({ mode: "canvas", selectionKey })
             }
           >
-            Canvas
+            Screen
           </button>
           <button
             type="button"
@@ -5773,6 +6207,16 @@ export function WireframeStudio() {
               </label>
               {primaryBlock.tool === "text" && (
                 <>
+                  {compact && (
+                    <button
+                      type="button"
+                      className="wf-wide-action wf-return-to-canvas"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={finishTextAndReturnToCanvas}
+                    >
+                      Done and return to canvas
+                    </button>
+                  )}
                   <label className="wf-field">
                     <span>Anchor</span>
                     <select
@@ -5874,37 +6318,43 @@ export function WireframeStudio() {
             <section className="wf-inspector-section">
               <h2>Position</h2>
               <div className="wf-field-grid wf-field-grid--four">
-                {(["x", "y", "w", "h"] as const).map((key) => (
-                  <label className="wf-number-field" key={key}>
-                    <span>{key.toUpperCase()}</span>
-                    <input
-                      type="number"
-                      aria-label={
+                {(["x", "y", "w", "h"] as const).map((key) => {
+                  const range = primaryGeometryRanges?.[key] ?? {
+                    minimum: 1,
+                    maximum:
+                      key === "x" || key === "w"
+                        ? activeScreen.grid.columns
+                        : activeScreen.grid.rows,
+                  };
+                  return (
+                    <NumericDraftField
+                      key={`${primaryBlock.id}-${key}`}
+                      id={`wf-geometry-${primaryBlock.id}-${key}`}
+                      label={key.toUpperCase()}
+                      accessibleLabel={
                         key === "x"
-                          ? "X position"
+                          ? "X position, one-based column"
                           : key === "y"
-                            ? "Y position"
+                            ? "Y position, one-based row"
                             : key === "w"
                               ? "Width"
                               : "Height"
                       }
-                      min={key === "w" || key === "h" ? 1 : 0}
-                      max={
-                        key === "x" || key === "w"
-                          ? activeScreen.grid.columns
-                          : activeScreen.grid.rows
+                      value={
+                        key === "x" || key === "y"
+                          ? primaryBlock[key] + 1
+                          : primaryBlock[key]
                       }
-                      value={primaryBlock[key]}
+                      minimum={range.minimum}
+                      maximum={range.maximum}
                       disabled={
                         (key === "w" || key === "h") &&
                         !isResizableBlock(primaryBlock)
                       }
-                      onChange={(event) => {
-                        updatePrimaryGeometry(key, Number(event.target.value));
-                      }}
+                      onCommit={(value) => updatePrimaryGeometry(key, value)}
                     />
-                  </label>
-                ))}
+                  );
+                })}
               </div>
             </section>
             )}
@@ -5964,28 +6414,21 @@ export function WireframeStudio() {
                 </label>
               </div>
               {primaryBlock.tool === "arrow" ? (
-                <label className="wf-number-field">
-                  <span>Stroke width</span>
-                  <input
-                    type="number"
-                    aria-label="Arrow stroke width"
-                    min="1"
-                    max="8"
-                    value={primaryBlock.borderWidth}
-                    onChange={(event) =>
-                      updateSelectedBlocks(
-                        {
-                          borderWidth: clamp(
-                            Number(event.target.value),
-                            1,
-                            8,
-                          ),
-                        },
-                        "Stroke width updated",
-                      )
-                    }
-                  />
-                </label>
+                <NumericDraftField
+                  key={`${primaryBlock.id}-arrow-stroke`}
+                  id={`wf-arrow-stroke-${primaryBlock.id}`}
+                  label="Stroke width"
+                  accessibleLabel="Arrow stroke width"
+                  value={primaryBlock.borderWidth}
+                  minimum={1}
+                  maximum={8}
+                  onCommit={(value) =>
+                    updateSelectedBlocks(
+                      { borderWidth: value },
+                      "Stroke width updated",
+                    )
+                  }
+                />
               ) : (
               <>
               <label className="wf-range-field">
@@ -6023,22 +6466,21 @@ export function WireframeStudio() {
                     }
                   />
                 </label>
-                <label className="wf-number-field">
-                  <span>Width</span>
-                  <input
-                    type="number"
-                    aria-label="Block border width"
-                    min="0"
-                    max="8"
-                    value={primaryBlock.borderWidth}
-                    onChange={(event) =>
-                      updateSelectedBlocks(
-                        { borderWidth: clamp(Number(event.target.value), 0, 8) },
-                        "Border updated",
-                      )
-                    }
-                  />
-                </label>
+                <NumericDraftField
+                  key={`${primaryBlock.id}-border-width`}
+                  id={`wf-border-width-${primaryBlock.id}`}
+                  label="Width"
+                  accessibleLabel="Block border width"
+                  value={primaryBlock.borderWidth}
+                  minimum={0}
+                  maximum={8}
+                  onCommit={(value) =>
+                    updateSelectedBlocks(
+                      { borderWidth: value },
+                      "Border updated",
+                    )
+                  }
+                />
               </div>
               <label className="wf-range-field">
                 <span>Corners</span>
@@ -6094,42 +6536,6 @@ export function WireframeStudio() {
           )
         ) : (
           <div className="wf-inspector" data-testid="canvas-inspector">
-            <section className="wf-inspector-section wf-handoff-section">
-              <div className="wf-section-heading-row">
-                <h2>Handoff</h2>
-                <span>Optional</span>
-              </div>
-              <label className="wf-field wf-field--textarea">
-                <span>Screen intent</span>
-                <textarea
-                  value={activeScreen.intent ?? ""}
-                  maxLength={SCREEN_INTENT_LIMIT}
-                  rows={4}
-                  placeholder="What should this screen help someone do?"
-                  onFocus={beginInspectorEdit}
-                  onBlur={() => finishInspectorEdit("Screen intent updated")}
-                  onChange={(event) => {
-                    const intent = event.target.value;
-                    updateActiveScreen(
-                      (screen) => ({ ...screen, intent }),
-                      undefined,
-                      false,
-                    );
-                  }}
-                />
-                <small className="wf-field-support">
-                  <span>Included in exported HTML and the agent note.</span>
-                  <span>{(activeScreen.intent ?? "").length}/{SCREEN_INTENT_LIMIT}</span>
-                </small>
-              </label>
-              <button
-                type="button"
-                className="wf-wide-action wf-wide-action--handoff"
-                onClick={copyAgentNote}
-              >
-                Copy agent note
-              </button>
-            </section>
             <section className="wf-inspector-section">
               <h2>Screen size</h2>
               <label className="wf-field">
@@ -6156,32 +6562,26 @@ export function WireframeStudio() {
                 </select>
               </label>
               <div className="wf-field-grid wf-field-grid--two">
-                <label className="wf-number-field">
-                  <span>W</span>
-                  <input
-                    type="number"
-                    aria-label="Canvas width"
-                    min="280"
-                    max="1920"
-                    value={activeScreen.grid.width}
-                    onChange={(event) =>
-                      updateGrid({ width: clamp(Number(event.target.value), 280, 1920) })
-                    }
-                  />
-                </label>
-                <label className="wf-number-field">
-                  <span>H</span>
-                  <input
-                    type="number"
-                    aria-label="Canvas height"
-                    min="280"
-                    max="1800"
-                    value={activeScreen.grid.height}
-                    onChange={(event) =>
-                      updateGrid({ height: clamp(Number(event.target.value), 280, 1800) })
-                    }
-                  />
-                </label>
+                <NumericDraftField
+                  key={`${activeScreen.id}-canvas-width`}
+                  id={`wf-canvas-width-${activeScreen.id}`}
+                  label="W"
+                  accessibleLabel="Canvas width"
+                  value={activeScreen.grid.width}
+                  minimum={280}
+                  maximum={1920}
+                  onCommit={(value) => updateGrid({ width: value })}
+                />
+                <NumericDraftField
+                  key={`${activeScreen.id}-canvas-height`}
+                  id={`wf-canvas-height-${activeScreen.id}`}
+                  label="H"
+                  accessibleLabel="Canvas height"
+                  value={activeScreen.grid.height}
+                  minimum={280}
+                  maximum={1800}
+                  onCommit={(value) => updateGrid({ height: value })}
+                />
               </div>
             </section>
 
@@ -6221,8 +6621,12 @@ export function WireframeStudio() {
                   min="0"
                   max="12"
                   value={activeScreen.grid.gap}
+                  onPointerDown={beginInspectorEdit}
+                  onPointerUp={() => finishInspectorEdit("Cell gap updated")}
+                  onFocus={beginInspectorEdit}
+                  onBlur={() => finishInspectorEdit("Cell gap updated")}
                   onChange={(event) =>
-                    updateGrid({ gap: Number(event.target.value) })
+                    updateGrid({ gap: Number(event.target.value) }, false)
                   }
                 />
                 <output>{activeScreen.grid.gap}px</output>
@@ -6241,14 +6645,66 @@ export function WireframeStudio() {
             </section>
 
             {activeScreen.blocks.length === 0 && (
-            <section className="wf-inspector-section wf-inspector-section--tip">
-              <span className="wf-tip-mark" aria-hidden="true">✦</span>
-              <div>
-                <h2>Sketch the structure</h2>
-                <p>Map what goes where. Inlay keeps the result aligned and ready to hand to an agent.</p>
-              </div>
-            </section>
+              <section className="wf-inspector-section wf-inspector-section--tip">
+                <span className="wf-tip-mark" aria-hidden="true">✦</span>
+                <div>
+                  <h2>Sketch the structure</h2>
+                  <p>Map what goes where. Inlay keeps the result aligned and ready to hand to an agent.</p>
+                </div>
+              </section>
             )}
+
+            <section className="wf-inspector-section wf-handoff-section">
+              <div className="wf-section-heading-row">
+                <h2>Handoff</h2>
+                <span>Optional</span>
+              </div>
+              <label className="wf-field wf-field--textarea">
+                <span>Screen intent</span>
+                <textarea
+                  value={activeScreen.intent ?? ""}
+                  maxLength={SCREEN_INTENT_LIMIT}
+                  rows={4}
+                  placeholder="What should this screen help someone do?"
+                  onFocus={beginInspectorEdit}
+                  onBlur={() => finishInspectorEdit("Screen intent updated")}
+                  onChange={(event) => {
+                    const intent = event.target.value;
+                    updateActiveScreen(
+                      (screen) => ({ ...screen, intent }),
+                      undefined,
+                      false,
+                    );
+                  }}
+                />
+                <small className="wf-field-support">
+                  <span>Included in exported HTML and the agent note.</span>
+                  <span>{(activeScreen.intent ?? "").length}/{SCREEN_INTENT_LIMIT}</span>
+                </small>
+              </label>
+              <button
+                type="button"
+                className="wf-wide-action wf-wide-action--handoff"
+                onClick={copyAgentNote}
+              >
+                Copy agent note
+              </button>
+              {manualCopyNote && (
+                <label className="wf-field wf-manual-copy-field">
+                  <span>Copy manually</span>
+                  <textarea
+                    ref={manualCopyRef}
+                    value={manualCopyNote}
+                    readOnly
+                    rows={7}
+                    aria-describedby="wf-manual-copy-guidance"
+                  />
+                  <small id="wf-manual-copy-guidance">
+                    Select the note above, copy it, then attach the exported HTML file.
+                  </small>
+                </label>
+              )}
+            </section>
           </div>
         )}
 

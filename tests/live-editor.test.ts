@@ -17,6 +17,7 @@ import {
   resizeAnchorForBlock,
   resizeBlockByDeltaWithinParent,
   resizeBlockFromAnchorWithinParent,
+  validateNumericDraft,
 } from "../app/WireframeStudio";
 
 const grid = {
@@ -45,6 +46,27 @@ const block = (
   borderWidth: 1,
   radius: 2,
   parentId,
+});
+
+test("numeric inspector drafts validate only complete in-range integers", () => {
+  assert.deepEqual(validateNumericDraft("390", 280, 1920), {
+    valid: true,
+    value: 390,
+  });
+  assert.deepEqual(validateNumericDraft("", 280, 1920), {
+    valid: false,
+    message: "Whole number, 280–1920.",
+  });
+  for (const invalidDraft of ["39x", "1e3", "0x10", "39.5", "+390"]) {
+    assert.deepEqual(validateNumericDraft(invalidDraft, 280, 1920), {
+      valid: false,
+      message: "Whole number, 280–1920.",
+    });
+  }
+  assert.deepEqual(validateNumericDraft("200", 280, 1920), {
+    valid: false,
+    message: "Use 280–1920.",
+  });
 });
 
 test("marquee selection includes every intersecting block without requiring containment", () => {

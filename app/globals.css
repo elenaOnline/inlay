@@ -3,7 +3,7 @@
 :root {
   --ink: #24231f;
   --ink-soft: #6f6a61;
-  --ink-faint: #989085;
+  --ink-faint: #746d63;
   --paper: #f4f1ea;
   --paper-bright: #fcfbf8;
   --paper-deep: #e9e4da;
@@ -284,9 +284,13 @@ button {
 }
 
 .wf-icon-button:disabled,
-.wf-tool-button:disabled {
+.wf-tool-button:disabled,
+.wf-tool-button[aria-disabled="true"] {
+  border-color: var(--line);
+  background: var(--paper-deep);
+  color: var(--ink-faint);
   cursor: not-allowed;
-  opacity: 0.35;
+  opacity: 1;
 }
 
 .wf-icon-button {
@@ -406,9 +410,11 @@ button {
 
 .wf-screen-item {
   position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 46px;
   border: 1px solid transparent;
   border-radius: 8px;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .wf-screen-item:hover {
@@ -426,7 +432,7 @@ button {
   min-width: 0;
   gap: 9px;
   min-height: 46px;
-  padding: 10px 10px 10px 12px;
+  padding: 10px 8px 10px 12px;
   border: 0;
   background: transparent;
   cursor: pointer;
@@ -461,44 +467,76 @@ button {
   font-size: 9px;
 }
 
-.wf-screen-item__actions {
-  position: absolute;
-  top: 50%;
-  right: 6px;
-  z-index: 5;
-  display: flex;
-  gap: 2px;
-  padding: 3px;
-  border: 0;
-  border-radius: 6px;
-  background: linear-gradient(90deg, rgb(252 251 248 / 45%), var(--paper-bright) 18%);
-  box-shadow: -8px 0 12px rgb(252 251 248 / 70%);
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(-50%) translateX(4px);
-  transition: 140ms ease;
-}
-
-.wf-screen-item:hover .wf-screen-item__actions,
-.wf-screen-item:focus-within .wf-screen-item__actions {
-  opacity: 1;
-  pointer-events: auto;
-  transform: translateY(-50%) translateX(0);
-}
-
-.wf-screen-item__actions button {
+.wf-screen-item__menu-trigger {
+  z-index: 6;
   display: grid;
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
+  align-self: center;
+  justify-self: center;
   place-items: center;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-soft);
+  cursor: pointer;
+  font-family: var(--font-geist-mono), monospace;
+  font-size: 10px;
+  letter-spacing: 0.03em;
+}
+
+.wf-screen-item__menu-trigger:hover,
+.wf-screen-item__menu-trigger[aria-expanded="true"] {
+  border-color: var(--line);
+  background: var(--paper-bright);
+  color: var(--ink);
+}
+
+.wf-screen-item__menu {
+  position: fixed;
+  z-index: 850;
+  display: grid;
+  width: 156px;
+  padding: 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--paper-bright);
+  box-shadow: var(--shadow-soft);
+}
+
+
+.wf-screen-item__menu button {
+  min-height: 34px;
+  padding: 0 9px;
   border: 0;
-  border-radius: 3px;
+  border-radius: 5px;
   background: transparent;
   cursor: pointer;
+  font-size: 11px;
+  font-weight: 650;
+  text-align: left;
+}
+
+.wf-screen-item__menu button:hover,
+.wf-screen-item__menu button:focus-visible {
+  background: var(--paper-deep);
+}
+
+.wf-screen-item__menu button[aria-disabled="true"] {
+  color: var(--ink-faint);
+  cursor: not-allowed;
+}
+
+.wf-screen-item__menu small {
+  padding: 5px 9px 7px;
+  color: var(--ink-soft);
+  font-size: 11px;
+  line-height: 1.35;
 }
 
 .wf-screen-item__edit {
   display: grid;
+  grid-column: 1 / -1;
   grid-template-columns: 22px minmax(0, 1fr);
   align-items: center;
   gap: 9px;
@@ -517,10 +555,6 @@ button {
   font-size: 12px;
   font-weight: 650;
   outline: 3px solid var(--selection-wash);
-}
-
-.wf-screen-item__actions button:hover {
-  background: var(--paper-deep);
 }
 
 .wf-add-screen {
@@ -552,7 +586,7 @@ button {
   border-top: 1px solid var(--line);
   color: var(--ink-soft);
   font-family: var(--font-geist-mono), monospace;
-  font-size: 9px;
+  font-size: 11px;
   text-transform: uppercase;
 }
 
@@ -577,6 +611,9 @@ button {
 }
 
 .wf-workspace {
+  --statusbar-h: 32px;
+  --compact-dock-gap: 12px;
+  --compact-tool-dock-h: 58px;
   grid-area: workspace;
   position: relative;
   min-width: 0;
@@ -621,7 +658,7 @@ button {
   color: var(--ink-soft);
 }
 
-.wf-tool-button:hover:not(:disabled) {
+.wf-tool-button:hover:not(:disabled):not([aria-disabled="true"]) {
   border-color: var(--line);
   background: var(--paper);
   color: var(--ink);
@@ -646,7 +683,7 @@ button {
 }
 
 .wf-tool-button__label {
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.04em;
 }
@@ -681,7 +718,7 @@ button {
   background: rgb(252 251 248 / 92%);
   box-shadow: 0 4px 14px rgb(47 39 28 / 7%);
   color: var(--ink-soft);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.2;
   transform: translateX(-50%);
   backdrop-filter: blur(10px);
@@ -905,20 +942,35 @@ button {
   width: 17px;
 }
 
-.wf-empty-canvas {
+.wf-empty-canvas-overlay {
   position: absolute;
-  top: 50%;
-  left: 50%;
-  z-index: 2;
+  inset: 112px 48px 84px;
+  z-index: 240;
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  place-items: center;
+  pointer-events: none;
+}
+
+.wf-empty-canvas {
   display: flex;
-  width: min(270px, 75%);
+  width: min(300px, 100%);
+  max-height: 100%;
   flex-direction: column;
   align-items: center;
   gap: 7px;
-  padding: 24px;
+  padding: 20px 22px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: rgb(252 251 248 / 96%);
+  box-shadow: var(--shadow-soft);
   color: var(--ink-soft);
   text-align: center;
-  transform: translate(-50%, -50%);
+  pointer-events: auto;
+}
+
+.wf-empty-canvas button {
   pointer-events: auto;
 }
 
@@ -949,12 +1001,13 @@ button {
 }
 
 .wf-empty-canvas button {
+  min-width: 32px;
   min-height: 32px;
   margin-top: 5px;
-  padding: 0 12px;
-  border-radius: 5px;
+  padding: 0 13px;
+  border-radius: 6px;
   color: var(--accent-deep);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
 }
 
@@ -1569,8 +1622,10 @@ button {
 }
 
 .wf-canvas-controls button:disabled {
+  background: var(--paper-deep);
+  color: var(--ink-faint);
   cursor: not-allowed;
-  opacity: 0.35;
+  opacity: 1;
 }
 
 .wf-canvas-controls output {
@@ -1601,7 +1656,7 @@ button {
   background: rgb(244 240 231 / 95%);
   color: var(--ink-soft);
   font-family: var(--font-geist-mono), monospace;
-  font-size: 9px;
+  font-size: 11px;
   letter-spacing: 0.03em;
 }
 
@@ -1639,7 +1694,7 @@ button {
 
 .wf-delete-choice span {
   color: var(--ink-soft);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.4;
 }
 
@@ -1655,7 +1710,7 @@ button {
   border-radius: 7px;
   background: var(--paper-bright);
   cursor: pointer;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
 }
 
@@ -1702,8 +1757,10 @@ button {
 }
 
 .wf-inspector-tabs button:disabled {
+  background: var(--paper-deep);
+  color: var(--ink-faint);
   cursor: not-allowed;
-  opacity: 0.45;
+  opacity: 1;
 }
 
 .wf-inspector-section {
@@ -1802,7 +1859,7 @@ button {
   justify-content: space-between;
   gap: 12px;
   color: var(--ink-faint);
-  font-size: 9px;
+  font-size: 11px;
   line-height: 1.4;
 }
 
@@ -1841,6 +1898,27 @@ button {
   font-family: var(--font-geist-mono), monospace;
   font-size: 11px;
   text-align: center;
+}
+
+.wf-number-field input[aria-invalid="true"] {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px rgb(168 75 63 / 10%);
+}
+
+.wf-number-field__help {
+  min-height: 15px;
+  color: var(--ink-soft);
+  font-family: var(--font-geist-mono), monospace;
+  font-size: 10px;
+  line-height: 1.3;
+  text-align: center;
+}
+
+.wf-number-field__help--error {
+  color: var(--danger);
+  font-family: inherit;
+  font-size: 11px;
+  text-align: left;
 }
 
 .wf-color-row {
@@ -1959,7 +2037,7 @@ button {
 .wf-switch-field small,
 .wf-structure-note small {
   color: var(--ink-soft);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.35;
 }
 
@@ -2023,7 +2101,7 @@ button {
 .wf-inspector-actions button {
   min-height: 36px;
   border-radius: 7px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
 }
 
@@ -2053,20 +2131,43 @@ button {
 
 .wf-wide-action--handoff {
   margin-top: 0;
-  border-color: var(--ink);
-  background: var(--ink);
-  color: var(--paper-bright);
+  border-color: var(--control-border);
+  background: transparent;
+  color: var(--ink);
 }
 
-.wf-wide-action--handoff:hover:not(:disabled) {
-  border-color: var(--accent-deep);
-  background: var(--accent);
-  color: var(--paper-bright);
-}
 
 .wf-wide-action:disabled {
+  border-color: var(--line);
+  background: var(--paper-deep);
+  color: var(--ink-faint);
   cursor: not-allowed;
-  opacity: 0.45;
+  opacity: 1;
+}
+
+.wf-manual-copy-field {
+  margin-top: 14px;
+  margin-bottom: 0;
+}
+
+.wf-manual-copy-field textarea {
+  min-height: 148px;
+  font-family: var(--font-geist-mono), monospace;
+  font-size: 11px;
+  user-select: text;
+}
+
+.wf-manual-copy-field small {
+  color: var(--ink-soft);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.wf-return-to-canvas {
+  margin: 0 0 14px;
+  border-color: var(--selection);
+  background: var(--selection-wash);
+  color: var(--selection-deep);
 }
 
 .wf-selection-summary {
@@ -2210,7 +2311,7 @@ button {
   justify-content: space-between;
   gap: 8px;
   color: var(--ink-soft);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .wf-keyboard-help kbd {
@@ -2236,7 +2337,8 @@ button {
   }
 }
 
-@media (max-width: 1040px) {
+/* Compact shell breakpoint: keep synchronized with COMPACT_VIEWPORT_MAX in WireframeStudio.tsx. */
+@media (max-width: 900px) {
   .wf-studio,
   .wf-studio--left-closed,
   .wf-studio--right-closed,
@@ -2314,6 +2416,18 @@ button {
     --topbar-h: 54px;
   }
 
+  .wf-workspace {
+    --compact-tool-bottom: calc(
+      var(--statusbar-h) + env(safe-area-inset-bottom, 0px) + var(--compact-dock-gap)
+    );
+    --compact-controls-bottom: calc(
+      var(--compact-tool-bottom) + var(--compact-tool-dock-h) + var(--compact-dock-gap)
+    );
+    --compact-overlay-bottom: calc(
+      var(--compact-controls-bottom) + 38px + var(--compact-dock-gap)
+    );
+  }
+
   .wf-topbar {
     padding: 0 10px;
   }
@@ -2339,9 +2453,12 @@ button {
 
   .wf-tool-rail {
     top: auto;
-    bottom: 42px;
-    max-width: calc(100vw - 24px);
+    bottom: var(--compact-tool-bottom);
+    max-width: calc(100vw - 20px);
     overflow-x: auto;
+    overscroll-behavior-x: contain;
+    box-shadow: 0 3px 9px rgb(47 39 28 / 11%);
+    scrollbar-width: thin;
   }
 
   .wf-tool-hint {
@@ -2355,11 +2472,13 @@ button {
   }
 
   .wf-tool-button__label {
-    display: none;
+    display: block;
+    font-size: 10px;
+    line-height: 1.1;
   }
 
   .wf-canvas-stage {
-    padding: 72px 38px 118px;
+    padding: 72px 38px 196px;
   }
 
   .wf-canvas {
@@ -2367,14 +2486,20 @@ button {
     transform-origin: top left;
   }
 
+  .wf-empty-canvas-overlay {
+    inset: 8px 8px var(--compact-overlay-bottom);
+  }
+
   .wf-canvas-controls {
     right: 10px;
-    bottom: 94px;
+    bottom: var(--compact-controls-bottom);
+    box-shadow: 0 3px 9px rgb(47 39 28 / 9%);
   }
 
   .wf-statusbar {
+    height: calc(var(--statusbar-h) + env(safe-area-inset-bottom, 0px));
     gap: 8px;
-    padding: 0 8px;
+    padding: 0 8px env(safe-area-inset-bottom, 0px);
   }
 
   .wf-statusbar span:nth-child(2) {
@@ -2382,7 +2507,7 @@ button {
   }
 
   .wf-delete-choice {
-    bottom: 148px;
+    bottom: var(--compact-overlay-bottom);
     grid-template-columns: 1fr;
     gap: 10px;
   }
@@ -2397,6 +2522,104 @@ button {
   }
 }
 
+@media (max-width: 620px) and (max-height: 500px) {
+  .wf-empty-canvas {
+    gap: 5px;
+    padding: 12px 16px;
+  }
+
+  .wf-empty-canvas__gesture {
+    display: none;
+  }
+
+  .wf-empty-canvas strong {
+    font-size: 16px;
+  }
+
+  .wf-empty-canvas button {
+    min-height: 32px;
+    margin-top: 2px;
+  }
+}
+
+@media (max-width: 620px) and (max-height: 240px) {
+  .wf-panel-toggle {
+    top: auto;
+    bottom: 0;
+    height: var(--statusbar-h);
+    transform: none;
+  }
+
+  .wf-tool-rail {
+    top: 6px;
+    right: auto;
+    bottom: calc(var(--statusbar-h) + env(safe-area-inset-bottom, 0px) + 6px);
+    left: 6px;
+    width: 58px;
+    max-width: none;
+    flex-direction: column;
+    overflow-x: hidden;
+    overflow-y: auto;
+    transform: none;
+  }
+
+  .wf-tool-button {
+    flex: 0 0 44px;
+    width: 44px;
+    min-height: 44px;
+  }
+
+  .wf-tool-rail__divider {
+    width: auto;
+    height: 1px;
+    margin: 4px 3px;
+  }
+
+  .wf-canvas-controls {
+    top: 6px;
+    right: 2px;
+    bottom: auto;
+  }
+
+  .wf-empty-canvas-overlay {
+    inset: 60px 2px calc(
+      var(--statusbar-h) + env(safe-area-inset-bottom, 0px) + 2px
+    ) 70px;
+  }
+
+  .wf-empty-canvas {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+    padding: 5px 6px;
+  }
+
+  .wf-empty-canvas strong {
+    font-size: 14px;
+    line-height: 1.1;
+  }
+
+  .wf-empty-canvas > span:not(.wf-empty-canvas__gesture) {
+    display: none;
+  }
+
+  .wf-empty-canvas button {
+    width: 76px;
+    min-width: 0;
+    min-height: 32px;
+    margin: 0;
+    padding: 0 6px;
+    font-size: 10px;
+    line-height: 1.1;
+    white-space: normal;
+  }
+
+  .wf-statusbar {
+    padding-right: 38px;
+    padding-left: 38px;
+  }
+}
+
 @media (pointer: coarse) {
   .wf-panel-toggle {
     width: 44px;
@@ -2406,6 +2629,7 @@ button {
   .wf-icon-button,
   .wf-canvas-controls button,
   .wf-help-button,
+  .wf-wide-action,
   .wf-inspector-actions button {
     min-width: 44px;
     min-height: 44px;
@@ -2441,21 +2665,15 @@ button {
     grid-template-columns: 18px 1fr 1fr 44px;
   }
 
-  .wf-screen-item__actions {
-    position: static;
-    justify-content: flex-end;
-    padding: 0 8px 6px;
-    border: 0;
-    background: transparent;
-    box-shadow: none;
-    opacity: 1;
-    pointer-events: auto;
-    transform: none;
+  .wf-tool-button kbd {
+    display: none;
   }
 
-  .wf-screen-item__actions button {
-    width: 44px;
-    height: 44px;
+  .wf-screen-item__menu-trigger,
+  .wf-screen-item__menu button,
+  .wf-empty-canvas button {
+    min-width: 44px;
+    min-height: 44px;
   }
 
   .wf-resize-handle {
@@ -2521,5 +2739,16 @@ button {
 
   .wf-arrow-content__hit {
     stroke-width: 44;
+  }
+}
+
+@media (pointer: coarse) and (max-width: 620px) and (max-height: 240px) {
+  .wf-panel-toggle {
+    width: 32px;
+    height: var(--statusbar-h);
+  }
+
+  .wf-empty-canvas button {
+    display: none;
   }
 }
